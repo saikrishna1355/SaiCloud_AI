@@ -136,3 +136,9 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 
 - Confirmed the reported group JPG exists but lacks a generated thumbnail. Gallery cards now request a signed private original for images without thumbnails, or when thumbnail access/loading fails. Images remain lazy-loaded and trip authorization stays enforced.
 - Validation: TypeScript, lint and production build. No production photos were modified.
+
+## Selfie camera flow
+
+- Find my photos now opens a modal with a live front-camera preview, Take selfie, Choose photo and Cancel. Camera permission/availability failures show a file-selection fallback.
+- Captured images stay on device and reuse the existing temporary embedding comparison. Closing or capturing stops camera tracks, including when permission resolves after the dialog closes. Same-file reselection works.
+- Validation: 48 tests including front-camera constraints, late permission cleanup, playback failure and permission denial; TypeScript, lint and production build. Physical camera interaction requires live device verification.
