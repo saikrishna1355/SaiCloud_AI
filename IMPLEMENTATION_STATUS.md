@@ -124,3 +124,10 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - Removed grouping and GPS upload controls. Grouping defaults on while saved Settings opt-outs remain respected; GPS extraction is off.
 - Clear completed and skipped rows after each batch, and purge finished local history on reload. Keep failed and interrupted rows for retry.
 - Validation: 44 regression tests pass, including Contributor authorization, camera metadata normalization and queue recovery; TypeScript, lint and production build pass.
+
+## Legacy Contributor grouping repair
+
+- Confirmed legacy Contributor memberships created with grouping disabled prevented upload completion from creating scan jobs.
+- Added an idempotent maintenance repair for invitation-era defaults without a saved choice timestamp. Explicit Settings opt-outs and trips with biometric deletion audits are excluded. Existing photos and active uploads follow the repaired default; pending scan jobs are bootstrapped.
+- Biometric deletion now timestamps its opt-out to distinguish it from legacy defaults.
+- Repaired production: one membership, two photos, two queued jobs. Validation: 45 tests, TypeScript, lint and production build.

@@ -333,7 +333,11 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
               { $set: { state: 'cancelled', updatedAt: new Date() } },
               { session },
             );
-            await c.members.updateMany({ tripId }, { $set: { aiConsent: false } }, { session });
+            await c.members.updateMany(
+              { tripId },
+              { $set: { aiConsent: false, aiConsentUpdatedAt: new Date() } },
+              { session },
+            );
             await c.media.updateMany({ tripId }, { $set: { aiConsent: false } }, { session });
           });
         } finally {
