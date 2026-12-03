@@ -13,7 +13,7 @@ Implemented application and deployment configuration in `D:\Sai\drive`. Initial 
 - Separate encrypted owner OAuth credentials, refresh-token renewal, private Drive folders, resumable initialization, Drive quota/metadata queries, generated file IDs, size/MD5/signature verification and transient metadata API backoff.
 - Independent streaming Cloudflare Worker, exact CORS, signed five-minute transfer claims, live membership checks, fixed upstream allowlist, Range streaming, native rate limits, content bounds/signatures, FixedLengthStream upload forwarding, Drive 308 acknowledgements and status queries. Owner OAuth tokens and session URLs never go to clients.
 - Browser upload queue: incremental SHA-256/MD5 hashing, bounded Blob slicing, sequential 32 MiB chunks, three concurrent files, server-offset retries, progress/speed/ETA, pause/resume/retry/cancel, IndexedDB recovery and checksum-verified reselection. Active checksum uniqueness prevents concurrent duplicate sessions; gallery originals are not duplicated by albums or people.
-- Best-effort JPEG thumbnails, EXIF capture dates/dimensions and explicit GPS metadata inclusion. Original files remain unchanged.
+- Best-effort JPEG thumbnails, EXIF capture dates/dimensions without GPS extraction. Original files remain unchanged.
 - Cursor-paginated, row-virtualized grid/list gallery, filename search, trip/album/uploader/media filters, upload/capture date ordering, multi-select, select-loaded, favourites, trash/restore, virtual album create/rename/move, trip archive/reopen, full-screen viewer with keyboard/swipe/zoom/pan/video controls and metadata.
 - Original downloads and disk-streamed ZIPs for selected files, people albums and full trips; whole-album ZIP enumeration is paginated. Individual-download fallback and ZIP cancellation are implemented.
 - Human.js worker inference, same-origin model installation/cache headers, face detection/embeddings, cosine clustering, job states, atomic leases, heartbeat, retries, model idempotency and central transactional cluster serialization. Consent gates processing, source withdrawal cancels pending jobs, and transactional trip biometric deletion blocks concurrent repopulation.
@@ -117,3 +117,10 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - The compiled `.next/static` tree contains none of the owner refresh-token, client-secret, credential-encryption-key, internal-gateway-secret or MongoDB URI configuration references searched. No real secrets were available for value-based scanning.
 - Git was initialized, but Windows assigned its metadata to the sandbox account. Changing ownership was denied by the operating system. A scoped invocation works: `git -c safe.directory=D:/Sai/drive status`. No global Git trust setting was changed and no commit was created.
 - Final production HTTP smoke passed: landing/login/dashboard 200 with security headers; unauthenticated me/media/admin/uploads 401; unauthenticated internal gateway 403; health configured=false. Unknown pages render the not-found UI; streamed App Router responses may carry HTTP 200. Tests used a disposable local session secret and no provider credentials.
+
+## Upload admission and queue cleanup
+
+- Normalize camera JPG MIME aliases and missing MIME types. Optional malformed EXIF metadata is omitted; required trip, size and checksum validation stays strict. Upload validation errors identify fields without exposing their values.
+- Removed grouping and GPS upload controls. Grouping defaults on while saved Settings opt-outs remain respected; GPS extraction is off.
+- Clear completed and skipped rows after each batch, and purge finished local history on reload. Keep failed and interrupted rows for retry.
+- Validation: 44 regression tests pass, including Contributor authorization, camera metadata normalization and queue recovery; TypeScript, lint and production build pass.

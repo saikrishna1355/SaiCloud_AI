@@ -1187,6 +1187,17 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
       return json({ error: 'An exact duplicate or active upload already exists.' }, 409);
     if (e instanceof HttpError)
       return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
+    if (e instanceof z.ZodError && new URL(req.url).pathname === '/api/uploads') {
+      const fields = [...new Set(e.issues.map((issue) => String(issue.path[0] || 'request')))];
+      return json(
+        {
+          error: `Invalid upload request: ${fields.join(', ')}. Reselect the file and try again.`,
+          code: 'INVALID_UPLOAD_METADATA',
+          fields,
+        },
+        400,
+      );
+    }
     if (e instanceof z.ZodError || e instanceof SyntaxError)
       return json({ error: 'Invalid request' }, 400);
     if (e instanceof Error && e.message === 'CONFIGURATION_REQUIRED')

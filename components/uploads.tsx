@@ -1,11 +1,13 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { UploadCloud, Pause, Play, X, CheckCircle2, FileUp, SkipForward } from 'lucide-react';
 import { api, cache, checksums, sendFile, type LocalUpload } from '@/lib/uploads/client';
 import { bytes } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import exifr from 'exifr';
 import { admitBatch, type Admission } from '@/lib/uploads/batch';
+import { uploadMime } from '@/lib/uploads/metadata';
+import { recoverUploadQueue, finishedUploadIds } from '@/lib/uploads/queue';
 type Row = LocalUpload & { file?: File; error?: string; speed?: number };
 export default function Uploads({
   tripId,
@@ -14,14 +16,28 @@ export default function Uploads({
   tripId: string;
   notify: (s: string) => void;
 }) {
-  const [rows, setRows] = useState<Row[]>([]),
-    [consent, setConsent] = useState(true),
-    [location, setLocation] = useState(false);
+  const [rows, setRows] = useState<Row[]>([]);
+  const consent = true;
   const rowsRef = useRef<Row[]>([]),
     active = useRef(new Map<string, AbortController>()),
     input = useRef<HTMLInputElement>(null),
     processing = useRef(false);
-  const consentTouched = useRef(false);
+  const clearFinished = useCallback(() => {
+    const ids = finishedUploadIds(rowsRef.current, processing.current, active.current.size);
+    if (!ids.length) return;
+    const completed = rowsRef.current.filter(
+      (row) => ids.includes(row.id) && row.status === 'complete',
+    ).length;
+    rowsRef.current = rowsRef.current.filter((row) => !ids.includes(row.id));
+    setRows(rowsRef.current);
+    void cache.uploads.bulkDelete(ids).catch(() => {});
+    if (completed)
+      notify(
+        rowsRef.current.length
+          ? `${completed} uploaded. Unfinished files remain in the queue.`
+          : `${completed} uploaded. Queue cleared.`,
+      );
+  }, [notify]);
   function update(id: string, patch: Partial<Row>) {
     rowsRef.current = rowsRef.current.map((r) => (r.id === id ? { ...r, ...patch } : r));
     setRows(rowsRef.current);
@@ -30,31 +46,26 @@ export default function Uploads({
     rowsRef.current = [...rowsRef.current, row];
     setRows(rowsRef.current);
   }
-  function persist(row: Row) {
-    void cache.uploads
-      .put({ ...row, file: undefined } as LocalUpload)
-      .catch(() => notify('Local queue recovery could not be saved. Keep this tab open.'));
-  }
+  const persist = useCallback(
+    (row: Row) => {
+      void cache.uploads
+        .put({ ...row, file: undefined } as LocalUpload)
+        .catch(() => notify('Local queue recovery could not be saved. Keep this tab open.'));
+    },
+    [notify],
+  );
   useEffect(() => {
     let live = true;
-    consentTouched.current = false;
-    void api<{ membership: { aiConsent: boolean } }>(`trips/${tripId}`)
-      .then((result) => {
-        if (live && !consentTouched.current) setConsent(result.membership.aiConsent);
-      })
-      .catch(() => {});
     void cache.uploads
       .where('tripId')
       .equals(tripId)
       .toArray()
       .then((saved) => {
         if (live) {
-          const restored = saved.map((r) => ({
-            ...r,
-            status: ['complete', 'skipped'].includes(r.status) ? r.status : 'reselect',
-          }));
-          rowsRef.current = restored;
-          setRows(restored);
+          const restored = recoverUploadQueue(saved);
+          rowsRef.current = restored.rows;
+          setRows(restored.rows);
+          void cache.uploads.bulkDelete(restored.remove).catch(() => {});
         }
       });
     const running = active.current;
@@ -111,21 +122,7 @@ export default function Uploads({
             persist(skipped);
             return 'skipped';
           }
-          let mime = file.type;
-          if (
-            ['cr2', 'cr3', 'nef', 'arw', 'dng', 'raf', 'orf', 'rw2'].includes(
-              file.name.split('.').pop()?.toLowerCase() || '',
-            )
-          )
-            mime = 'application/octet-stream';
-          if (!mime) {
-            const ext = file.name.split('.').pop()?.toLowerCase();
-            mime = ['heic', 'heif'].includes(ext || '')
-              ? 'image/heic'
-              : ['mov'].includes(ext || '')
-                ? 'video/quicktime'
-                : 'application/octet-stream';
-          }
+          const mime = uploadMime(file.name, file.type);
           let metadata: Record<string, unknown> = {};
           try {
             const exif = await exifr.parse(file);
@@ -134,7 +131,6 @@ export default function Uploads({
                 capturedAt: exif.DateTimeOriginal?.toISOString(),
                 width: exif.ExifImageWidth,
                 height: exif.ExifImageHeight,
-                ...(location ? { latitude: exif.latitude, longitude: exif.longitude } : {}),
               };
             }
           } catch {
@@ -147,7 +143,7 @@ export default function Uploads({
             mime,
             ...sums,
             aiConsent: consent,
-            aiConsentExplicit: consentTouched.current,
+            aiConsentExplicit: false,
             ...metadata,
           });
           const row: Row = {
@@ -197,6 +193,7 @@ export default function Uploads({
       );
     } finally {
       processing.current = false;
+      clearFinished();
     }
   }
   useEffect(() => {
@@ -219,17 +216,22 @@ export default function Uploads({
           await thumbnail(row.file!, row.id);
         })
         .catch((e) => {
-          update(row.id, {
+          const current = rowsRef.current.find((item) => item.id === row.id);
+          if (!current) return;
+          const failure = {
             status: controller.signal.aborted ? 'paused' : 'failed',
             error: controller.signal.aborted ? undefined : e.message,
-          });
+          };
+          update(row.id, failure);
+          persist({ ...current, ...failure });
         })
         .finally(() => {
           active.current.delete(row.id);
+          clearFinished();
           setRows((r) => [...r]);
         });
     }
-  }, [rows]); // Queue is bounded to three controllers; each file sends sequential chunks.
+  }, [rows, clearFinished, persist]); // Queue is bounded to three controllers; each file sends sequential chunks.
   async function cancel(row: Row) {
     active.current.get(row.id)?.abort();
     try {
@@ -275,28 +277,6 @@ export default function Uploads({
             void add(files);
           }}
         />
-        <label className="check-label">
-          <input
-            type="checkbox"
-            checked={consent}
-            onChange={(e) => {
-              consentTouched.current = true;
-              setConsent(e.target.checked);
-            }}
-          />{' '}
-          Automatically group these photos by people.
-        </label>
-        <p className="muted">
-          Use photos you have permission to process. Turn grouping off here or in Settings.
-        </p>
-        <label className="check-label">
-          <input
-            type="checkbox"
-            checked={location}
-            onChange={(e) => setLocation(e.target.checked)}
-          />
-          Include GPS location metadata in this private trip.
-        </label>
       </div>
       {rows.length > 0 && (
         <section className="panel">
@@ -384,7 +364,7 @@ export default function Uploads({
   );
 }
 async function thumbnail(file: File, mediaId: string) {
-  if (!file.type.startsWith('image/') || file.size > 64 * 1024 ** 2) return;
+  if (!uploadMime(file.name, file.type).startsWith('image/') || file.size > 64 * 1024 ** 2) return;
   try {
     const bitmap = await createImageBitmap(file);
     const sourceWidth = bitmap.width,

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { collections, indexes, client } from '../lib/database/db';
 import { member } from '../lib/security/membership';
+import { uploadSchema } from '../lib/uploads/validation';
 test('MongoDB trip isolation, unique records, quota reservations and job leases', async () => {
   const repl = await MongoMemoryReplSet.create({
     binary: { version: '7.0.24', downloadDir: '.artifacts/mongodb' },
@@ -43,6 +44,23 @@ test('MongoDB trip isolation, unique records, quota reservations and job leases'
     await assert.rejects(() => member(userId, crypto.randomUUID()), /Trip access denied/);
     await assert.rejects(() => member(userId, tripId, ['Owner', 'Admin']), /Trip access denied/);
     assert.equal((await member(userId, tripId, ['Contributor'])).userId, userId);
+    assert.equal(
+      (await member(userId, tripId, ['Owner', 'Admin', 'Contributor'])).role,
+      'Contributor',
+    );
+    const cameraUpload = uploadSchema.parse({
+      tripId,
+      name: 'friend.JPG',
+      mime: 'image/jpeg',
+      size: 3000000,
+      sha256: 'a'.repeat(64),
+      md5: 'b'.repeat(32),
+      width: null,
+      height: '4000',
+      capturedAt: '',
+    });
+    assert.equal(cameraUpload.height, 4000);
+    assert.equal(cameraUpload.width, undefined);
     await c.users.updateOne({ _id: userId }, { $set: { disabled: true } });
     await assert.rejects(() => member(userId, tripId), /Access denied/);
     await c.users.updateOne({ _id: userId }, { $set: { disabled: false } });
