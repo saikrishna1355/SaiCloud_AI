@@ -15,12 +15,13 @@ export default function Uploads({
   notify: (s: string) => void;
 }) {
   const [rows, setRows] = useState<Row[]>([]),
-    [consent, setConsent] = useState(false),
+    [consent, setConsent] = useState(true),
     [location, setLocation] = useState(false);
   const rowsRef = useRef<Row[]>([]),
     active = useRef(new Map<string, AbortController>()),
     input = useRef<HTMLInputElement>(null),
     processing = useRef(false);
+  const consentTouched = useRef(false);
   function update(id: string, patch: Partial<Row>) {
     rowsRef.current = rowsRef.current.map((r) => (r.id === id ? { ...r, ...patch } : r));
     setRows(rowsRef.current);
@@ -36,6 +37,12 @@ export default function Uploads({
   }
   useEffect(() => {
     let live = true;
+    consentTouched.current = false;
+    void api<{ membership: { aiConsent: boolean } }>(`trips/${tripId}`)
+      .then((result) => {
+        if (live && !consentTouched.current) setConsent(result.membership.aiConsent);
+      })
+      .catch(() => {});
     void cache.uploads
       .where('tripId')
       .equals(tripId)
@@ -140,6 +147,7 @@ export default function Uploads({
             mime,
             ...sums,
             aiConsent: consent,
+            aiConsentExplicit: consentTouched.current,
             ...metadata,
           });
           const row: Row = {
@@ -268,9 +276,19 @@ export default function Uploads({
           }}
         />
         <label className="check-label">
-          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />{' '}
-          I have permission from the people pictured to enable face processing.
+          <input
+            type="checkbox"
+            checked={consent}
+            onChange={(e) => {
+              consentTouched.current = true;
+              setConsent(e.target.checked);
+            }}
+          />{' '}
+          Automatically group these photos by people.
         </label>
+        <p className="muted">
+          Use photos you have permission to process. Turn grouping off here or in Settings.
+        </p>
         <label className="check-label">
           <input
             type="checkbox"

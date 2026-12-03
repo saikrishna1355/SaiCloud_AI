@@ -8,6 +8,7 @@ export interface User {
   disabled?: boolean;
   sessionVersion: number;
   createdAt: Date;
+  aiProcessingEnabled?: boolean;
 }
 export interface Trip {
   _id: string;
@@ -31,6 +32,7 @@ export interface Member {
   userId: string;
   role: Role;
   aiConsent: boolean;
+  aiConsentUpdatedAt?: Date;
 }
 export interface Invitation {
   _id: string;

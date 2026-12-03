@@ -56,6 +56,14 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 
 ## Final verification
 
+### Automatic browser processing
+
+- Replaced the dedicated Start/consent device flow with a root-layout background processor. It runs across signed-in pages, wakes after uploads and polls idle queues with backoff. The AI page now displays the same global processor status, and the top bar provides pause/resume.
+- New memberships and upload grouping default on, with visible upload controls and Settings opt-outs. Existing source opt-outs are preserved for other members. Applied the requesting account's instruction to its own account/memberships; live verification found four consented images already pending, with no changes to other member consent.
+- Separated a member's source-photo consent from account-level device participation. Jobs remain trip-isolated and source-consent checked. Eligible Viewers can assist with processing; photo/album editing permissions are unchanged.
+- Added bootstrap backfill for missing jobs without reprocessing completed jobs, one-tab Web Locks, one inference at a time per processor, heartbeat cancellation, pause/release without retry consumption, idle/network backoff and offline/data-saving/low-battery guards. Images are resized only for inference and face boxes mapped back to original coordinates; originals remain unchanged.
+- All 36 tests, TypeScript, lint and the production build passed. New tests cover automatic polling, pause release, unsupported images, device policy, source opt-outs, concurrent idempotent backfill and cross-trip job isolation. A server-side safeguard prevents default-on uploads from overriding saved source opt-outs while UI preferences load, while allowing explicit per-photo choices. Real-browser inference/accuracy is still unverified in this environment.
+
 ### Duplicate-safe bulk upload admission
 
 - Moved admission error handling inside the file loop so duplicates and individual failures cannot discard the remaining selection. Added a stable duplicate error code while retaining compatibility with earlier duplicate responses.

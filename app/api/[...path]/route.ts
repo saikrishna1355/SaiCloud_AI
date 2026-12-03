@@ -24,6 +24,8 @@ import {
 import { uploadSchema, allowedFile, validSignature } from '@/lib/uploads/validation';
 import { MODEL_VERSION, nearest } from '@/lib/ai/matching';
 import { boundedBody } from '@/lib/security/body';
+import { acquireJob, enqueueConsentedPhotos } from '@/services/processing';
+import { uploadConsent } from '@/lib/ai/consent';
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
@@ -100,7 +102,11 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
     await limit(user._id, 'api', 180);
     if (method !== 'GET') {
       sameOrigin(req);
-      await limit(user._id, 'mutation', 40);
+      await limit(
+        user._id,
+        path[0] === 'jobs' || path[0] === 'processing' ? 'ai-processing' : 'mutation',
+        path[0] === 'jobs' || path[0] === 'processing' ? 90 : 40,
+      );
     }
     const memberships = async () => c.members.find({ userId: user._id }).toArray();
     if (route === 'me' && method === 'GET')
@@ -112,7 +118,13 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
           .toArray(),
       });
     if (route === 'me' && method === 'PATCH') {
-      const b = z.object({ name: z.string().min(1).max(80) }).parse(await body(req));
+      const b = z
+        .object({
+          name: z.string().min(1).max(80).optional(),
+          aiProcessingEnabled: z.boolean().optional(),
+        })
+        .refine((v) => Object.keys(v).length > 0)
+        .parse(await body(req));
       await c.users.updateOne({ _id: user._id }, { $set: b });
       return json({ ok: true });
     }
@@ -148,7 +160,7 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         tripId,
         userId: user._id,
         role: 'Owner',
-        aiConsent: false,
+        aiConsent: true,
       });
       await audit(user._id, 'trip.create', tripId);
       return json({ _id: tripId }, 201);
@@ -201,7 +213,10 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
       }
       if (path[2] === 'consent' && method === 'POST') {
         const { consent } = z.object({ consent: z.boolean() }).parse(await body(req));
-        await c.members.updateOne({ _id: m._id }, { $set: { aiConsent: consent } });
+        await c.members.updateOne(
+          { _id: m._id },
+          { $set: { aiConsent: consent, aiConsentUpdatedAt: new Date() } },
+        );
         await c.uploads.updateMany(
           { tripId, userId: user._id, state: 'active' },
           { $set: { aiConsent: consent } },
@@ -464,7 +479,7 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
           if (!inv) throw new HttpError(410, 'Invitation unavailable or belongs to another email');
           await c.members.updateOne(
             { tripId: inv.tripId, userId: user._id },
-            { $setOnInsert: { _id: id(), role: inv.role, aiConsent: false } },
+            { $setOnInsert: { _id: id(), role: inv.role, aiConsent: true } },
             { upsert: true, session },
           );
           acceptedTrip = inv.tripId;
@@ -643,7 +658,8 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
       });
     if (route === 'uploads' && method === 'POST') {
       const b = uploadSchema.parse(await body(req));
-      await member(user._id, b.tripId, [...writeRoles]);
+      const uploadMembership = await member(user._id, b.tripId, [...writeRoles]);
+      b.aiConsent = uploadConsent(b.aiConsent, uploadMembership.aiConsent, b.aiConsentExplicit);
       const settings = await c.settings.findOne({ _id: 'global' });
       if (settings?.uploadsEnabled === false) throw new HttpError(403, 'Uploads disabled');
       if (!allowedFile(b.name, b.mime)) throw new HttpError(400, 'Unsupported file type');
@@ -840,57 +856,27 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         return json({ _id: u._id });
       }
     }
+    if (route === 'processing/bootstrap' && method === 'POST') {
+      if (process.env.AI_ENABLED !== 'true' || user.aiProcessingEnabled === false)
+        throw new HttpError(403, 'Automatic processing disabled');
+      if ((await c.settings.findOne({ _id: 'global' }))?.aiEnabled === false)
+        throw new HttpError(403, 'Processing paused');
+      return json(await enqueueConsentedPhotos(user._id));
+    }
     if (route === 'jobs/claim' && method === 'POST') {
-      await c.jobs.updateMany(
-        { state: 'processing', leaseUntil: { $lt: new Date() }, attempts: { $gte: 3 } },
-        { $set: { state: 'failed', updatedAt: new Date() } },
-      );
       if (process.env.AI_ENABLED !== 'true') throw new HttpError(403, 'AI disabled');
+      if (user.aiProcessingEnabled === false)
+        throw new HttpError(403, 'Automatic processing disabled');
       const { workerId } = z.object({ workerId: uuid }).parse(await body(req));
       const settings = await c.settings.findOne({ _id: 'global' });
       if (settings?.aiEnabled === false) throw new HttpError(403, 'Processing paused');
-      const trips = (
-        await c.members
-          .find({ userId: user._id, aiConsent: true, role: { $in: [...writeRoles] } })
-          .toArray()
-      ).map((m) => m.tripId);
-      const job = await c.jobs.findOneAndUpdate(
-        {
-          tripId: { $in: trips },
-          modelVersion: MODEL_VERSION,
-          attempts: { $lt: 3 },
-          $or: [{ state: 'pending' }, { state: 'processing', leaseUntil: { $lt: new Date() } }],
-        },
-        {
-          $set: {
-            state: 'processing',
-            workerId,
-            userId: user._id,
-            leaseUntil: new Date(Date.now() + 120000),
-            updatedAt: new Date(),
-          },
-          $inc: { attempts: 1 },
-        },
-        { returnDocument: 'after' },
-      );
-      if (!job) return json({ job: null });
-      const media = await c.media.findOne({
-        _id: job.mediaId,
-        tripId: job.tripId,
-        aiConsent: true,
-        deletedAt: null,
-      });
-      if (!media) {
-        await c.jobs.updateOne({ _id: job._id }, { $set: { state: 'skipped' } });
-        return json({ job: null });
-      }
-      return json({ job, media });
+      return json(await acquireJob(user._id, workerId));
     }
     if (path[0] === 'jobs' && path[1] && method === 'POST') {
       const b = z
         .object({
           workerId: uuid,
-          action: z.enum(['heartbeat', 'complete', 'fail']),
+          action: z.enum(['heartbeat', 'complete', 'fail', 'release', 'skip']),
           faces: z
             .array(
               z.object({
@@ -911,8 +897,26 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         leaseUntil: { $gt: new Date() },
       });
       if (!job) throw new HttpError(409, 'Job lease lost');
-      const membership = await member(user._id, job.tripId, [...writeRoles]);
-      if (!membership.aiConsent) throw new HttpError(403, 'Consent required');
+      await member(user._id, job.tripId);
+      if (b.action === 'release') {
+        await c.jobs.updateOne(
+          {
+            _id: job._id,
+            workerId: b.workerId,
+            userId: user._id,
+            state: 'processing',
+            leaseUntil: { $gt: new Date() },
+          },
+          {
+            $set: { state: 'pending', leaseUntil: new Date(0), updatedAt: new Date() },
+            $unset: { workerId: '', userId: '' },
+            $inc: { attempts: -1 },
+          },
+        );
+        return json({ ok: true });
+      }
+      if (user.aiProcessingEnabled === false)
+        throw new HttpError(403, 'Automatic processing disabled');
       if (!(await c.media.findOne({ _id: job.mediaId, aiConsent: true, deletedAt: null })))
         throw new HttpError(403, 'Source consent withdrawn');
       if (b.action === 'heartbeat') {
@@ -926,6 +930,13 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         await c.jobs.updateOne(
           { _id: job._id, workerId: b.workerId, state: 'processing' },
           { $set: { state: 'failed', updatedAt: new Date() } },
+        );
+        return json({ ok: true });
+      }
+      if (b.action === 'skip') {
+        await c.jobs.updateOne(
+          { _id: job._id, workerId: b.workerId, state: 'processing' },
+          { $set: { state: 'skipped', updatedAt: new Date() } },
         );
         return json({ ok: true });
       }

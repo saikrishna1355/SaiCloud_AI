@@ -1799,3 +1799,23 @@ progress::-moz-progress-bar {
   font-size: 12px;
   padding: 6px;
 }
+.background-ai-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--blue) !important;
+  white-space: nowrap;
+}
+.face-correction-list {
+  display: grid;
+  gap: 10px;
+  max-height: 300px;
+  overflow: auto;
+  margin: 18px 0;
+}
+@media (max-width: 800px) {
+  .background-ai-status span {
+    display: none;
+  }
+}

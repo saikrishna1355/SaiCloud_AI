@@ -37,6 +37,7 @@ export const authOptions: NextAuthOptions = {
             role: owner ? 'Owner' : 'Contributor',
             image: user.image || undefined,
             sessionVersion: 0,
+            aiProcessingEnabled: true,
             createdAt: new Date(),
           },
         },

@@ -118,5 +118,6 @@ export async function sendFile(
     }
   }
   await api(`uploads/${record.id}/complete`, 'POST', {}, signal);
+  window.dispatchEvent(new Event('saicloud:media-added'));
   await cache.uploads.update(record.id, { offset: file.size, status: 'complete' });
 }

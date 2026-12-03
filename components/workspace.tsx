@@ -44,6 +44,11 @@ import Gallery from '@/components/gallery';
 import TripGallery from '@/components/trip-controls';
 import Uploads from '@/components/uploads';
 import AIProcessor from '@/components/ai-processor';
+import {
+  BackgroundAIIdentity,
+  BackgroundAIStatus,
+  BackgroundAISettings,
+} from '@/components/background-ai';
 import type { MediaItem } from '@/components/gallery';
 type Trip = {
   _id: string;
@@ -55,7 +60,10 @@ type Trip = {
   quotaBytes: number;
   archived: boolean;
 };
-type Me = { user: { _id: string; name: string; email: string; role: string }; trips: Trip[] };
+type Me = {
+  user: { _id: string; name: string; email: string; role: string; aiProcessingEnabled?: boolean };
+  trips: Trip[];
+};
 const links = [
   { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
   { href: '/trips', label: 'Trips', icon: Map },
@@ -148,6 +156,7 @@ export default function Workspace({ path }: { path: string[] }) {
     used = me?.trips.reduce((s, t) => s + t.usedBytes, 0) || 0;
   return (
     <div className="app-shell">
+      <BackgroundAIIdentity user={me?.user || null} />
       <aside className={`sidebar ${mobile ? 'open' : ''}`}>
         <Link className="brand" href="/dashboard">
           <span className="brand-icon">
@@ -243,6 +252,7 @@ export default function Workspace({ path }: { path: string[] }) {
             <kbd>⌘ K</kbd>
           </form>
           <div className="topbar-right">
+            {me && <BackgroundAIStatus />}
             <span className="private-badge">
               <LockKeyhole size={13} />
               Private workspace
@@ -435,7 +445,7 @@ export default function Workspace({ path }: { path: string[] }) {
               {page === 'admin' && (admin || path[1] === 'ai') && (
                 <>
                   {path[1] === 'ai' ? (
-                    <AIProcessor notify={notify} />
+                    <AIProcessor />
                   ) : (
                     <Admin notify={notify} storageOnly={path[1] === 'storage'} />
                   )}
@@ -799,6 +809,7 @@ function Account({ me, notify }: { me: Me; notify: (s: string) => void }) {
         </label>
         <Button>Save profile</Button>
       </form>
+      <BackgroundAISettings />
       <section className="panel">
         <h2>Face recognition & consent</h2>
         <p>
