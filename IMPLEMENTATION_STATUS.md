@@ -131,3 +131,8 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - Added an idempotent maintenance repair for invitation-era defaults without a saved choice timestamp. Explicit Settings opt-outs and trips with biometric deletion audits are excluded. Existing photos and active uploads follow the repaired default; pending scan jobs are bootstrapped.
 - Biometric deletion now timestamps its opt-out to distinguish it from legacy defaults.
 - Repaired production: one membership, two photos, two queued jobs. Validation: 45 tests, TypeScript, lint and production build.
+
+## Missing gallery preview fallback
+
+- Confirmed the reported group JPG exists but lacks a generated thumbnail. Gallery cards now request a signed private original for images without thumbnails, or when thumbnail access/loading fails. Images remain lazy-loaded and trip authorization stays enforced.
+- Validation: TypeScript, lint and production build. No production photos were modified.

@@ -282,21 +282,35 @@ export default function Gallery({
   );
 }
 function Thumbnail({ item }: { item: MediaItem }) {
-  const [src, setSrc] = useState('');
+  const [src, setSrc] = useState(''),
+    [originalFor, setOriginalFor] = useState<string | null>(null);
+  const thumbnail = !!item.thumbnailId && originalFor !== item._id;
+  const canPreview = thumbnail || item.mime.startsWith('image/');
   useEffect(() => {
     let live = true;
-    if (item.thumbnailId)
-      void api<{ url: string }>(`media/${item._id}/access?thumbnail=true`)
+    setSrc('');
+    if (canPreview)
+      void api<{ url: string }>(`media/${item._id}/access${thumbnail ? '?thumbnail=true' : ''}`)
         .then((r) => {
           if (live) setSrc(r.url);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (live && thumbnail) setOriginalFor(item._id);
+        });
     return () => {
       live = false;
     };
-  }, [item._id, item.thumbnailId]);
+  }, [item._id, thumbnail, canPreview]);
   return src ? (
-    <img src={src} loading="lazy" alt={item.name} onError={() => setSrc('')} />
+    <img
+      src={src}
+      loading="lazy"
+      alt={item.name}
+      onError={() => {
+        setSrc('');
+        if (thumbnail) setOriginalFor(item._id);
+      }}
+    />
   ) : (
     <div className="thumbnail-placeholder">
       {item.mime.startsWith('video/') ? <Film size={30} /> : <ImageIcon size={30} />}
