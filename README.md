@@ -77,6 +77,17 @@ Google documents that external apps in **Testing** generally receive refresh tok
 
 Per-trip structure: `<Trips folder>/<trip UUID>/Originals/{Photos,Videos,Other}`, `Thumbnails`, `Previews`. Albums and people associations are virtual metadata and never duplicate originals. The Backups folder is reserved; automatic metadata backup is not implemented.
 
+## Trip creation fails with a storage error
+
+Google sign-in and Drive storage use separate credentials. If sign-in works but `POST /api/trips` or `/api/admin/storage` fails, check the Drive configuration:
+
+- `GOOGLE_DRIVE_REFRESH_TOKEN` must contain the encrypted output of the setup utility, not a raw Google `1//...` refresh token.
+- The encrypted token and `CREDENTIAL_ENCRYPTION_KEY` must be a matching pair. Changing or regenerating the key without re-encrypting the token prevents storage access.
+- `GOOGLE_DRIVE_ROOT_FOLDER_ID` must be the private, writable Trips folder accessible to the same storage OAuth client. With `drive.file`, an arbitrary existing folder ID may return 404 even if you can see it in the Drive website. The setup utility creates app-owned folders with the correct access.
+- After editing these values in Vercel's **Production** environment, redeploy. Local `.env` changes do not update Vercel automatically.
+
+Storage errors now identify raw/encryption-mismatched tokens, rejected OAuth credentials and inaccessible folders without exposing credentials or provider error bodies. The `url.parse()` deprecation warning from authentication dependencies is separate from these configuration failures.
+
 ## MongoDB Atlas Free
 
 1. Create an Atlas **Free** cluster in an appropriate nearby region and a least-privilege database user with `readWrite` on `saicloud`.

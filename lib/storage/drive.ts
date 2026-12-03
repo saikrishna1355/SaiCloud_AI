@@ -1,21 +1,77 @@
 import { decrypt } from '@/lib/security/crypto';
+import { HttpError } from '@/lib/security/errors';
 let cached: { token: string; until: number } | undefined;
+export function ownerRefreshToken() {
+  const encrypted = process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
+  if (!encrypted)
+    throw new HttpError(503, 'Drive is not connected. Configure GOOGLE_DRIVE_REFRESH_TOKEN.');
+  if (encrypted.startsWith('1//'))
+    throw new HttpError(
+      503,
+      'GOOGLE_DRIVE_REFRESH_TOKEN must be encrypted with CREDENTIAL_ENCRYPTION_KEY before saving it in Vercel.',
+    );
+  try {
+    return decrypt(encrypted);
+  } catch {
+    throw new HttpError(
+      503,
+      'Drive credentials cannot be decrypted. Use the encrypted refresh token and its matching base64 32-byte CREDENTIAL_ENCRYPTION_KEY, then redeploy.',
+    );
+  }
+}
+async function storageFailure(response: Response): Promise<never> {
+  let reason = '';
+  try {
+    const body = await response.json();
+    reason = body?.error?.errors?.[0]?.reason || '';
+  } catch {}
+  if (response.status === 404)
+    throw new HttpError(
+      503,
+      'The configured Drive folder or file is unavailable to the storage OAuth client. Check GOOGLE_DRIVE_ROOT_FOLDER_ID and authorise it with the same Drive client.',
+    );
+  if (response.status === 401)
+    throw new HttpError(
+      503,
+      'Google Drive authorization expired. Reconnect the storage owner account.',
+    );
+  if (response.status === 403) {
+    if (reason === 'accessNotConfigured')
+      throw new HttpError(503, 'Enable the Google Drive API in the storage OAuth client project.');
+    if (reason === 'storageQuotaExceeded')
+      throw new HttpError(409, 'The storage owner Google Drive is full.');
+    throw new HttpError(
+      503,
+      'Google Drive denied access. Check the storage OAuth scope and folder permissions.',
+    );
+  }
+  if (response.status === 429)
+    throw new HttpError(503, 'Google Drive is rate limiting requests. Wait and try again.');
+  throw new HttpError(502, 'Google Drive could not complete the storage request. Try again.');
+}
 export async function accessToken() {
   if (cached && cached.until > Date.now()) return cached.token;
-  if (!process.env.GOOGLE_DRIVE_REFRESH_TOKEN) throw Error('CONFIGURATION_REQUIRED');
+  if (!process.env.GOOGLE_DRIVE_CLIENT_ID || !process.env.GOOGLE_DRIVE_CLIENT_SECRET)
+    throw new HttpError(503, 'Configure the separate storage-owner Google Drive OAuth client.');
   const r = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'refresh_token',
-      refresh_token: decrypt(process.env.GOOGLE_DRIVE_REFRESH_TOKEN),
+      refresh_token: ownerRefreshToken(),
       client_id: process.env.GOOGLE_DRIVE_CLIENT_ID || '',
       client_secret: process.env.GOOGLE_DRIVE_CLIENT_SECRET || '',
     }),
     cache: 'no-store',
   });
-  if (!r.ok) throw Error('Storage authorization failed');
+  if (!r.ok)
+    throw new HttpError(
+      503,
+      'Google rejected the storage credentials. Check that the refresh token belongs to GOOGLE_DRIVE_CLIENT_ID, or reconnect the storage owner account.',
+    );
   const b = await r.json();
+  if (typeof b.access_token !== 'string' || !Number.isFinite(b.expires_in) || b.expires_in <= 120)
+    throw new HttpError(502, 'Google returned an invalid storage authorization response.');
   cached = { token: b.access_token, until: Date.now() + (b.expires_in - 120) * 1000 };
   return cached.token;
 }
@@ -30,8 +86,7 @@ export async function drive(path: string, init: RequestInit = {}) {
       cache: 'no-store',
     });
     if (r.ok) return r;
-    if (![429, 500, 502, 503, 504].includes(r.status) || attempt === 3)
-      throw Error(`Storage request failed (${r.status})`);
+    if (![429, 500, 502, 503, 504].includes(r.status) || attempt === 3) return storageFailure(r);
     await new Promise((r) => setTimeout(r, 250 * 2 ** attempt + Math.random() * 100));
   }
   throw Error('Storage unavailable');
@@ -50,7 +105,25 @@ export async function folder(name: string, parent: string) {
 }
 export async function tripFolders(tripId: string) {
   const root = process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
-  if (!root) throw Error('CONFIGURATION_REQUIRED');
+  if (!root)
+    throw new HttpError(
+      503,
+      'Configure GOOGLE_DRIVE_ROOT_FOLDER_ID using the private Trips folder created by the storage setup utility.',
+    );
+  const metadata = await (
+    await drive(
+      `files/${encodeURIComponent(root)}?fields=mimeType,trashed,capabilities(canAddChildren)`,
+    )
+  ).json();
+  if (
+    metadata.mimeType !== 'application/vnd.google-apps.folder' ||
+    metadata.trashed ||
+    metadata.capabilities?.canAddChildren !== true
+  )
+    throw new HttpError(
+      503,
+      'The configured Drive root must be a writable, untrashed folder owned or authorised by the storage OAuth client.',
+    );
   const trip = await folder(tripId, root),
     originals = await folder('Originals', trip);
   const names = ['Photos', 'Videos', 'Other', 'Thumbnails', 'Previews'];

@@ -56,6 +56,12 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 
 ## Final verification
 
+### Drive configuration repair after deployment
+
+- Investigated a reported production trip-creation 500 and storage dashboard failure. Local configuration contained a raw refresh token where the application expects AES-GCM ciphertext, and the configured Drive root returned 404.
+- Encrypted the ignored local refresh-token value using the existing key. Real Google token refresh and Drive quota reads succeeded. Created private app-owned SaiCloud/Trips and SaiCloud/Backups folders and updated the ignored local root ID. The new Trips folder returned 200, writable=true, trashed=false and no public permission.
+- Added safe, actionable storage errors and writable-root validation before creating trip folders. Added three regression tests; the complete suite now has 19 passing tests. These checks do not prove the deployed Vercel environment has been updated or that live trip creation succeeds; the Production environment needs the corrected local token, matching key and root ID followed by redeployment.
+
 - Final production build passed after the trip controls, corrections, metadata and export additions. Next.js 16.5.0, React 19.3.1, NextAuth 4.24.15 and Human 3.3.6 are recorded in package-lock.json.
 - Final TypeScript and ESLint checks passed with zero warnings. All 16 tests passed again.
 - Final Worker dry-run passed (approximately 805 KiB uncompressed / 130 KiB gzip).
