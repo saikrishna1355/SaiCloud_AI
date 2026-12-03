@@ -56,6 +56,19 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 
 ## Final verification
 
+### Transfer signing-key repair
+
+- A harmless, short-lived diagnostic token using synthetic user/trip/file IDs showed that the deployed Worker rejected the local transfer signing key. After explicit user approval, synchronized TRANSFER_TOKEN_SECRET from ignored local configuration to the designated Cloudflare Worker.
+- Repeating the test reached the expected operation-denial branch, confirming the Worker accepts the local key without granting access to real data. Vercel Production must use that same value; its current secret has not been independently inspected.
+- Worker responses now distinguish missing/invalid/expired signing credentials from upstream exceptions with safe X-SaiCloud-Error codes. No token or upstream exception content is returned or logged by this change. Eight Worker tests, TypeScript and lint passed.
+
+### Live transfer Worker deployment
+
+- Replaced the Hello World starter at `https://saicloud-transfer.saismiley8181.workers.dev` with the repository transfer gateway after the user completed Cloudflare login. Deployed the exact production APP_URL/ALLOWED_ORIGIN and native RATE_LIMITER binding.
+- Uploaded the internal gateway secret from ignored local configuration after explicit user approval; no secret values were displayed or committed.
+- Live OPTIONS checks for `/status` and `/upload` returned 204 with `Access-Control-Allow-Origin: https://cloud.saikrishna.website` and the required authorization/range headers. An unsigned POST returned 403 with valid CORS headers, and an untrusted origin was denied without an allow-origin header.
+- This verifies live deployment, CORS and unauthenticated rejection. Authenticated real-file upload/download still requires an application smoke test; no successful transfer is claimed here.
+
 ### Configurable transfer gateway CSP
 
 - Fixed the static CSP that blocked a configured `workers.dev` gateway while only allowing the production custom domain. Next now derives the exact transfer/image/media origin from `CLOUDFLARE_WORKER_URL` at build time.

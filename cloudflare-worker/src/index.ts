@@ -1,4 +1,4 @@
-import { verifyTransfer } from '../../lib/security/transfer';
+import { verifyTransfer, type TransferClaims } from '../../lib/security/transfer';
 import { validSignature } from '../../lib/uploads/validation';
 export interface Env {
   APP_URL: string;
@@ -20,13 +20,16 @@ const gateway = {
         'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN,
         Vary: 'Origin',
         'Access-Control-Expose-Headers':
-          'Range, Content-Range, Content-Length, Content-Disposition',
+          'Range, Content-Range, Content-Length, Content-Disposition, X-SaiCloud-Error',
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
       });
-    const response = (message: string, status: number) =>
-      new Response(message, { status, headers });
+    const response = (message: string, status: number, code?: string) => {
+      const resultHeaders = new Headers(headers);
+      if (code) resultHeaders.set('X-SaiCloud-Error', code);
+      return new Response(message, { status, headers: resultHeaders });
+    };
     if (origin && origin !== env.ALLOWED_ORIGIN)
       return new Response('Origin denied', { status: 403 });
     if (req.method === 'OPTIONS') {
@@ -46,7 +49,33 @@ const gateway = {
         req.headers.get('authorization')?.replace(/^Bearer /, '') ||
         url.searchParams.get('token') ||
         '';
-      const claims = await verifyTransfer(token, env.TRANSFER_TOKEN_SECRET);
+      if (!env.TRANSFER_TOKEN_SECRET || env.TRANSFER_TOKEN_SECRET.length < 32)
+        return response(
+          'Configure TRANSFER_TOKEN_SECRET on the Cloudflare Worker.',
+          503,
+          'TRANSFER_SECRET_MISSING',
+        );
+      let claims: TransferClaims;
+      try {
+        claims = await verifyTransfer(token, env.TRANSFER_TOKEN_SECRET);
+      } catch (error) {
+        if (
+          error &&
+          typeof error === 'object' &&
+          'code' in error &&
+          error.code === 'ERR_JWT_EXPIRED'
+        )
+          return response(
+            'Transfer token expired. Retry the upload to request a new token.',
+            403,
+            'TRANSFER_TOKEN_EXPIRED',
+          );
+        return response(
+          'Transfer token validation failed. TRANSFER_TOKEN_SECRET must match exactly in Vercel and Cloudflare.',
+          403,
+          'TRANSFER_TOKEN_INVALID',
+        );
+      }
       if (!env.RATE_LIMITER) return response('Rate limiter unavailable', 503);
       if (!(await env.RATE_LIMITER.limit({ key: claims.sub })).success)
         return response('Rate limit exceeded', 429);
@@ -224,7 +253,11 @@ const gateway = {
       );
       return new Response(result.body, { status: result.status, headers });
     } catch {
-      return response('Transfer rejected', 403);
+      return response(
+        'The transfer gateway could not complete the upstream request. Try again.',
+        502,
+        'TRANSFER_UPSTREAM_FAILED',
+      );
     }
   },
 };

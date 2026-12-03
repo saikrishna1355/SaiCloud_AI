@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker, { type Env } from '../cloudflare-worker/src/index';
 import { transferToken } from '../lib/security/transfer';
+import { SignJWT } from 'jose';
 const secret = 'test-secret-with-at-least-32-characters';
 const env: Env = {
   APP_URL: 'https://cloud.test',
@@ -10,6 +11,67 @@ const env: Env = {
   GATEWAY_INTERNAL_SECRET: 'internal',
   RATE_LIMITER: { limit: async () => ({ success: true }) },
 };
+test('gateway identifies mismatched, expired and missing transfer keys without exposing tokens', async () => {
+  const wrong = await transferToken(
+    { sub: 'u', tripId: 't', fileId: 'f', operation: 'status' },
+    'a-different-signing-secret-at-least-32-chars',
+  );
+  const invalid = await worker.fetch(
+    new Request('https://upload.test/status', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${wrong}` },
+    }),
+    env,
+  );
+  assert.equal(invalid.status, 403);
+  assert.equal(invalid.headers.get('X-SaiCloud-Error'), 'TRANSFER_TOKEN_INVALID');
+  assert(!(await invalid.text()).includes(wrong));
+  const expired = await new SignJWT({ sub: 'u', tripId: 't', fileId: 'f', operation: 'status' })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuer('saicloud')
+    .setAudience('transfer')
+    .setIssuedAt()
+    .setExpirationTime(0)
+    .sign(new TextEncoder().encode(secret));
+  const result = await worker.fetch(
+    new Request('https://upload.test/status', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${expired}` },
+    }),
+    env,
+  );
+  assert.equal(result.headers.get('X-SaiCloud-Error'), 'TRANSFER_TOKEN_EXPIRED');
+  const missing = await worker.fetch(
+    new Request('https://upload.test/status', { method: 'POST' }),
+    { ...env, TRANSFER_TOKEN_SECRET: '' },
+  );
+  assert.equal(missing.status, 503);
+  assert.equal(missing.headers.get('X-SaiCloud-Error'), 'TRANSFER_SECRET_MISSING');
+});
+test('upstream exceptions are distinct from invalid transfer tokens', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw Error('private upstream detail');
+  };
+  try {
+    const token = await transferToken(
+      { sub: 'u', tripId: 't', fileId: 'f', operation: 'status' },
+      secret,
+    );
+    const result = await worker.fetch(
+      new Request('https://upload.test/status', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+    );
+    assert.equal(result.status, 502);
+    assert.equal(result.headers.get('X-SaiCloud-Error'), 'TRANSFER_UPSTREAM_FAILED');
+    assert(!(await result.text()).includes('private upstream detail'));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
 test('gateway forwards an aligned fragmented upload with an exact streaming length', async () => {
   const original = globalThis.fetch;
   const previous = (globalThis as unknown as { FixedLengthStream?: unknown }).FixedLengthStream;
