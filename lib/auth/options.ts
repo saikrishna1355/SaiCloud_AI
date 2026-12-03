@@ -2,6 +2,13 @@ import type { NextAuthOptions } from 'next-auth';
 import GoogleProvider from 'next-auth/providers/google';
 import { collections } from '@/lib/database/db';
 import { id } from '@/lib/security/crypto';
+import { cookies } from 'next/headers';
+import {
+  INVITE_COOKIE,
+  invitationFromToken,
+  validInvitation,
+  acceptInvitation,
+} from '@/services/invitations';
 export const authOptions: NextAuthOptions = {
   secret: process.env.AUTH_SECRET,
   session: { strategy: 'jwt', maxAge: 86400 },
@@ -19,14 +26,22 @@ export const authOptions: NextAuthOptions = {
       const c = await collections(),
         email = user.email.toLowerCase(),
         existing = await c.users.findOne({ email });
-      if (existing) return !existing.disabled;
+      if (existing?.disabled) return false;
+      const inviteToken = (await cookies()).get(INVITE_COOKIE)?.value;
+      const pending = inviteToken ? await invitationFromToken(inviteToken) : null;
+      const linkAllowed = validInvitation(pending, email);
+      if (existing) {
+        if (linkAllowed && inviteToken) await acceptInvitation(inviteToken, existing);
+        return true;
+      }
       const owner = email === process.env.ADMIN_EMAIL?.toLowerCase();
       const invitation = await c.invitations.findOne({
         email,
         expiresAt: { $gt: new Date() },
         acceptedAt: { $exists: false },
+        revokedAt: null,
       });
-      if (!owner && !invitation) return false;
+      if (!owner && !invitation && !linkAllowed) return false;
       await c.users.updateOne(
         { email },
         {
@@ -43,6 +58,10 @@ export const authOptions: NextAuthOptions = {
         },
         { upsert: true },
       );
+      if (linkAllowed && inviteToken) {
+        const registered = await c.users.findOne({ email });
+        if (registered) await acceptInvitation(inviteToken, registered);
+      }
       return true;
     },
     async jwt({ token }) {

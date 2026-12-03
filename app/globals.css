@@ -1819,3 +1819,25 @@ progress::-moz-progress-bar {
     display: none;
   }
 }
+.person-avatar {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.person-avatar > img {
+  display: block;
+  flex: none;
+}
+.person-avatar-fallback {
+  font-size: 28px;
+  font-weight: 600;
+  color: #6989b4;
+}
+.active-invites {
+  margin-top: 25px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.active-invites small {
+  color: var(--muted);
+}

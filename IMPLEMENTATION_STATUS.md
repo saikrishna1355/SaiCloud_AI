@@ -42,7 +42,7 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 ## Remaining features and limitations
 
 - Direct browser-to-Drive transfers are not enabled; all original transfers use the implemented secure streaming gateway. Live provider transfer architecture remains unverified.
-- True masonry packing, face-crop person thumbnails, cover-photo selection, rich date-section timelines, automatic video/HEIC/RAW previews and transcoding are unfinished. Unsupported media has honest placeholders and original downloads.
+- True masonry packing, cover-photo selection, rich date-section timelines, automatic video/HEIC/RAW previews and transcoding are unfinished. People face/photo thumbnails are implemented as recorded below. Unsupported media has honest placeholders and original downloads.
 - WebGPU/WASM selection, browsers without OffscreenCanvas, automatic battery/thermal policies, offline model/service-worker caching, calibration and face-accuracy/bias evaluation are pending. Worker WebGL2/CPU paths require real-device validation.
 - Corrections list detection IDs/confidences rather than cropped faces. Person lists/matching/face/favourite enumeration have MVP caps documented in README. Large corrections and unlimited-scale datasets are not supported.
 - Existing source consent can enqueue at most 1,000 prior photos per consent action; new uploads enqueue incrementally. Reprocessing across model versions needs an explicit migration tool. Three-attempt exhausted jobs remain failed for inspection.
@@ -55,6 +55,14 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - Semantic CLIP search, OCR, perceptual duplicates, quality/blurry scoring, object tags, maps, smart highlights and memories are future features only.
 
 ## Final verification
+
+### Reusable group invitations and People photo avatars
+
+- Members now defaults to reusable seven-day Contributor links, with optional Viewer and single-email invitation modes. Friends open the link, sign in with a verified Google account and join the trip automatically. Added active link usage/expiry display and revocation.
+- Added a public, same-origin/rate-limited invitation preparation endpoint with HTTP-only OAuth handoff cookie. Registration remains invitation-gated. Transactional enrollment preserves existing roles, is idempotent for repeat joins, rejects disabled accounts and enforces expiry/revocation/email restrictions.
+- People cards now use private face crops from available source thumbnails, falling back to the source photo or initials. They lazy-load signed thumbnail URLs and refresh when background processing completes. Metadata enrichment and newly generated thumbnail dimensions support cropping without fetching original image bytes into the gallery.
+- Live metadata verification found all four current People groups have private thumbnails and crop dimensions; no embeddings were returned. Built-app HTTP smoke checks passed invitation rendering, anonymous preparation, HTTP-only cookie flags and revoked-link rejection. The temporary unshared invitation and local test server were removed.
+- All 40 tests passed, including concurrent multi-account joins, repeat enrollment, role preservation, revocation/expiry, email restrictions, disabled accounts, crop bounds, deleted-photo fallback and embedding omission. Real new-friend Google OAuth and visual avatar verification remain manual production smoke checks.
 
 ### Automatic browser processing
 

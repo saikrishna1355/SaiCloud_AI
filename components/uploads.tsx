@@ -387,6 +387,8 @@ async function thumbnail(file: File, mediaId: string) {
   if (!file.type.startsWith('image/') || file.size > 64 * 1024 ** 2) return;
   try {
     const bitmap = await createImageBitmap(file);
+    const sourceWidth = bitmap.width,
+      sourceHeight = bitmap.height;
     const ratio = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(bitmap.width * ratio);
@@ -397,7 +399,11 @@ async function thumbnail(file: File, mediaId: string) {
     if (blob && blob.size <= 400000)
       await fetch(`/api/media/${mediaId}/thumbnail`, {
         method: 'POST',
-        headers: { 'content-type': 'image/jpeg' },
+        headers: {
+          'content-type': 'image/jpeg',
+          'x-image-width': String(sourceWidth),
+          'x-image-height': String(sourceHeight),
+        },
         body: blob,
       });
   } catch {

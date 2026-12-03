@@ -141,8 +141,11 @@ export function BackgroundAIProvider({ children }: { children: React.ReactNode }
     const eventWake = () => wake();
     window.addEventListener('saicloud:media-added', eventWake);
     window.addEventListener('online', eventWake);
-    const update = (jobId: string, action: string, faces?: unknown[]) =>
-      api(`jobs/${jobId}`, 'POST', { workerId, action, faces });
+    const update = async (jobId: string, action: string, faces?: unknown[]) => {
+      const result = await api(`jobs/${jobId}`, 'POST', { workerId, action, faces });
+      if (action === 'complete') window.dispatchEvent(new Event('saicloud:people-updated'));
+      return result;
+    };
     const infer = async (photo: ClaimedPhoto, signal: AbortSignal) => {
       if (photo.media.size > 64 * 1024 ** 2)
         throw new UnsupportedPhoto('Photo exceeds the browser decoding limit.');

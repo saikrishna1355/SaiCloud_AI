@@ -20,7 +20,10 @@ export default function Login() {
           <br />
           Great company.
         </h1>
-        <p>Sign in with the Google account your trip invitation was sent to.</p>
+        <p>
+          Open a shared trip invitation to join with your Google account, or sign in to your
+          existing cloud.
+        </p>
         <Button
           onClick={() => {
             const callbackUrl = sessionStorage.getItem('inviteReturn') || '/dashboard';

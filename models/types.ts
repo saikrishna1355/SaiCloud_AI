@@ -38,10 +38,15 @@ export interface Invitation {
   _id: string;
   tokenHash: string;
   tripId: string;
-  email: string;
+  email?: string;
+  kind?: 'email' | 'link';
   role: 'Contributor' | 'Viewer';
   expiresAt: Date;
   acceptedAt?: Date;
+  acceptedBy?: string;
+  revokedAt?: Date | null;
+  uses?: number;
+  createdAt?: Date;
 }
 export interface Media {
   _id: string;

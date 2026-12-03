@@ -50,6 +50,7 @@ import {
   BackgroundAISettings,
 } from '@/components/background-ai';
 import type { MediaItem } from '@/components/gallery';
+import PersonAvatar, { type PersonAvatarData } from '@/components/person-avatar';
 type Trip = {
   _id: string;
   name: string;
@@ -613,11 +614,18 @@ function Members({ tripId, notify }: { tripId: string; notify: (s: string) => vo
     >([]),
     [invite, setInvite] = useState(''),
     [qr, setQr] = useState(''),
+    [inviteKind, setInviteKind] = useState<'link' | 'email'>('link'),
+    [inviteLinks, setInviteLinks] = useState<
+      { _id: string; role: string; expiresAt: string; uses?: number }[]
+    >([]),
     [busy, setBusy] = useState(false);
   useEffect(() => {
     void api<{ members: typeof members }>(`trips/${tripId}/members`)
       .then((r) => setMembers(r.members))
       .catch((e) => notify(e.message));
+    void api<{ invitations: typeof inviteLinks }>(`trips/${tripId}/invitations`)
+      .then((result) => setInviteLinks(result.invitations))
+      .catch(() => {});
   }, [tripId, notify]);
   return (
     <div className="two-columns">
@@ -678,13 +686,16 @@ function Members({ tripId, notify }: { tripId: string; notify: (s: string) => vo
           setBusy(true);
           const data = new FormData(e.currentTarget);
           try {
-            const r = await api<{ url: string }>(
-              `trips/${tripId}/invitations`,
-              'POST',
-              Object.fromEntries(data),
-            );
+            const r = await api<{ url: string }>(`trips/${tripId}/invitations`, 'POST', {
+              ...Object.fromEntries(data),
+              kind: inviteKind,
+            });
             setInvite(r.url);
             setQr(await QRCode.toDataURL(r.url));
+            const active = await api<{ invitations: typeof inviteLinks }>(
+              `trips/${tripId}/invitations`,
+            );
+            setInviteLinks(active.invitations);
           } catch (e) {
             notify((e as Error).message);
           } finally {
@@ -692,12 +703,31 @@ function Members({ tripId, notify }: { tripId: string; notify: (s: string) => vo
           }
         }}
       >
-        <h2>Make room for a friend</h2>
-        <p>Administrators can create an invitation valid for seven days, bound to this email.</p>
+        <h2>Bring your friends together</h2>
+        <p>
+          Create one link for your group. Friends sign in with Google and join automatically. Links
+          expire after seven days and can be revoked.
+        </p>
         <label>
-          Email
-          <input type="email" name="email" required placeholder="friend@example.com" />
+          Invitation type
+          <select
+            value={inviteKind}
+            onChange={(e) => {
+              setInviteKind(e.target.value as 'link' | 'email');
+              setInvite('');
+              setQr('');
+            }}
+          >
+            <option value="link">Shareable group link</option>
+            <option value="email">Invite one email address</option>
+          </select>
         </label>
+        {inviteKind === 'email' && (
+          <label>
+            Email
+            <input type="email" name="email" required placeholder="friend@example.com" />
+          </label>
+        )}
         <label>
           Trip role
           <select name="role">
@@ -705,6 +735,12 @@ function Members({ tripId, notify }: { tripId: string; notify: (s: string) => vo
             <option>Viewer</option>
           </select>
         </label>
+        {inviteKind === 'link' && (
+          <p className="muted">
+            Anyone with this link can join this trip with the selected role. Share it with your
+            group.
+          </p>
+        )}
         <Button disabled={busy}>{busy ? 'Creating…' : 'Create invitation'}</Button>
         {invite && (
           <div className="invitation-result">
@@ -722,34 +758,69 @@ function Members({ tripId, notify }: { tripId: string; notify: (s: string) => vo
             </Button>
           </div>
         )}
+        {inviteLinks.length > 0 && (
+          <div className="active-invites">
+            <h3>Active group links</h3>
+            {inviteLinks.map((inv) => (
+              <div className="data-row" key={inv._id}>
+                <span>
+                  {inv.role} · {inv.uses || 0} joined
+                  <br />
+                  <small>Expires {new Date(inv.expiresAt).toLocaleDateString()}</small>
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      await api(`trips/${tripId}/invitations/${inv._id}`, 'DELETE');
+                      setInviteLinks((all) => all.filter((x) => x._id !== inv._id));
+                      notify('Invitation link revoked.');
+                    } catch (error) {
+                      notify((error as Error).message);
+                    }
+                  }}
+                >
+                  Revoke
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
       </form>
     </div>
   );
 }
 function People({ tripId, notify }: { tripId: string; notify: (s: string) => void }) {
-  const [people, setPeople] = useState<{ _id: string; name: string; count: number }[]>([]);
+  const [people, setPeople] = useState<
+    { _id: string; name: string; count: number; avatar: PersonAvatarData | null }[]
+  >([]);
   useEffect(() => {
-    void api<{ people: typeof people }>(`trips/${tripId}/people`)
-      .then((r) => setPeople(r.people))
-      .catch((e) => notify(e.message));
+    const load = () => {
+      void api<{ people: typeof people }>(`trips/${tripId}/people`)
+        .then((r) => setPeople(r.people))
+        .catch((e) => notify(e.message));
+    };
+    load();
+    window.addEventListener('saicloud:people-updated', load);
+    return () => window.removeEventListener('saicloud:people-updated', load);
   }, [tripId, notify]);
   return (
     <>
       <div className="notice">
         <ScanFace size={22} />
         <span>
-          Face groups are suggestions. Names and face data stay inside this trip. Enable consent in
-          Settings before processing.
+          Your people albums update automatically. Names and face data stay inside this trip. Rename
+          or correct groups whenever needed.
         </span>
-        <Link href="/admin/ai">Process photos</Link>
+        <Link href="/admin/ai">Processing status</Link>
       </div>
       <div className="people-grid">
         {people.map((p) => (
           <article key={p._id}>
             <Link href={`/trips/${tripId}/people/${p._id}`}>
-              <div className="person-avatar">
-                <Users size={40} />
-              </div>
+              <PersonAvatar avatar={p.avatar} name={p.name} />
               <h3>{p.name}</h3>
               <p>{p.count} face matches</p>
             </Link>

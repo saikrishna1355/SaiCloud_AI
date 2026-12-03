@@ -26,6 +26,8 @@ import { MODEL_VERSION, nearest } from '@/lib/ai/matching';
 import { boundedBody } from '@/lib/security/body';
 import { acquireJob, enqueueConsentedPhotos } from '@/services/processing';
 import { uploadConsent } from '@/lib/ai/consent';
+import { INVITE_COOKIE, invitationFromToken, acceptInvitation } from '@/services/invitations';
+import { peopleWithAvatars } from '@/services/people';
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
@@ -96,6 +98,38 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         mime: claims.operation === 'thumbnail' ? 'image/jpeg' : media.mime,
         operation: claims.operation,
       });
+    }
+    if (route === 'invitations/prepare' && method === 'POST') {
+      sameOrigin(req);
+      await limit(
+        `invite:${hash(req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown')}`,
+        'prepare',
+        30,
+      );
+      const { token } = z
+        .object({ token: z.string().regex(/^[a-zA-Z0-9_-]{32,160}$/) })
+        .parse(await body(req));
+      const invitation = await invitationFromToken(token);
+      if (!invitation || !['Contributor', 'Viewer'].includes(invitation.role))
+        throw new HttpError(410, 'This invitation has expired or been revoked.');
+      const trip = await (await collections()).trips.findOne({ _id: invitation.tripId });
+      if (!trip) throw new HttpError(410, 'Trip unavailable');
+      const response = json({
+        tripName: trip.name,
+        role: invitation.role,
+        kind: invitation.kind || 'email',
+      });
+      response.cookies.set(INVITE_COOKIE, token, {
+        httpOnly: true,
+        secure: new URL(process.env.APP_URL || req.url).protocol === 'https:',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: Math.min(
+          900,
+          Math.max(1, Math.floor((invitation.expiresAt.getTime() - Date.now()) / 1000)),
+        ),
+      });
+      return response;
     }
     const user = await currentUser(),
       c = await collections();
@@ -312,19 +346,52 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         await member(user._id, tripId, ['Owner', 'Admin']);
         const b = z
           .object({
-            email: z.email().transform((s) => s.toLowerCase()),
+            email: z
+              .email()
+              .transform((s) => s.toLowerCase())
+              .optional(),
+            kind: z.enum(['email', 'link']).optional(),
             role: z.enum(['Contributor', 'Viewer']),
           })
           .parse(await body(req));
         const token = id() + id();
+        const kind = b.kind || (b.email ? 'email' : 'link');
+        if (kind === 'email' && !b.email)
+          throw new HttpError(400, 'Email is required for an email-bound invitation');
         await c.invitations.insertOne({
           _id: id(),
           tripId,
-          ...b,
+          role: b.role,
+          kind,
+          ...(kind === 'email' ? { email: b.email } : {}),
+          uses: 0,
+          createdAt: new Date(),
           tokenHash: hash(token),
           expiresAt: new Date(Date.now() + 7 * 86400000),
         });
         return json({ url: `${process.env.APP_URL}/invite/${token}` });
+      }
+      if (path[2] === 'invitations' && method === 'GET') {
+        await member(user._id, tripId, ['Owner', 'Admin']);
+        return json({
+          invitations: await c.invitations
+            .find(
+              { tripId, kind: 'link', expiresAt: { $gt: new Date() }, revokedAt: null },
+              { projection: { tokenHash: 0 } },
+            )
+            .sort({ createdAt: -1 })
+            .limit(50)
+            .toArray(),
+        });
+      }
+      if (path[2] === 'invitations' && path[3] && method === 'DELETE') {
+        await member(user._id, tripId, ['Owner', 'Admin']);
+        await c.invitations.updateOne(
+          { _id: uuid.parse(path[3]), tripId },
+          { $set: { revokedAt: new Date() } },
+        );
+        await audit(user._id, 'invitation.revoke', tripId);
+        return json({ ok: true });
       }
       if (path[2] === 'albums' && method === 'POST') {
         await member(user._id, tripId, [...writeRoles]);
@@ -448,12 +515,7 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         return json({ ok: true });
       }
       if (path[2] === 'people' && method === 'GET')
-        return json({
-          people: await c.people
-            .find({ tripId }, { projection: { centroid: 0 } })
-            .limit(500)
-            .toArray(),
-        });
+        return json({ people: await peopleWithAvatars(tripId) });
       if (path[2] === 'people' && path[3] && method === 'PATCH') {
         await member(user._id, tripId, [...writeRoles]);
         const { name } = z.object({ name: z.string().min(1).max(80) }).parse(await body(req));
@@ -462,32 +524,9 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
       }
     }
     if (path[0] === 'invitations' && path[1] && method === 'POST') {
-      const session = (await client()).startSession();
-      let acceptedTrip: string | undefined;
-      try {
-        await session.withTransaction(async () => {
-          const inv = await c.invitations.findOneAndUpdate(
-            {
-              tokenHash: hash(path[1]),
-              email: user.email,
-              expiresAt: { $gt: new Date() },
-              acceptedAt: { $exists: false },
-            },
-            { $set: { acceptedAt: new Date() } },
-            { returnDocument: 'after', session },
-          );
-          if (!inv) throw new HttpError(410, 'Invitation unavailable or belongs to another email');
-          await c.members.updateOne(
-            { tripId: inv.tripId, userId: user._id },
-            { $setOnInsert: { _id: id(), role: inv.role, aiConsent: true } },
-            { upsert: true, session },
-          );
-          acceptedTrip = inv.tripId;
-        });
-      } finally {
-        await session.endSession();
-      }
-      return json({ tripId: acceptedTrip });
+      const response = json(await acceptInvitation(path[1], user));
+      response.cookies.delete(INVITE_COOKIE);
+      return response;
     }
     if (route === 'media' && method === 'GET') {
       const ids = (await memberships()).map((m) => m.tripId),
@@ -598,7 +637,19 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         );
         if (!result.ok) throw new HttpError(502, 'Thumbnail storage failed');
         const file = await result.json();
-        await c.media.updateOne({ _id: media._id }, { $set: { thumbnailId: file.id } });
+        const dimensions = z
+          .object({
+            width: z.number().int().positive().max(100000),
+            height: z.number().int().positive().max(100000),
+          })
+          .safeParse({
+            width: Number(req.headers.get('x-image-width')),
+            height: Number(req.headers.get('x-image-height')),
+          });
+        await c.media.updateOne(
+          { _id: media._id },
+          { $set: { thumbnailId: file.id, ...(dimensions.success ? dimensions.data : {}) } },
+        );
         return json({ ok: true });
       }
       if (path[2] === 'access' && method === 'GET') {
