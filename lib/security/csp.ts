@@ -26,7 +26,7 @@ export function contentSecurityPolicy(workerUrl?: string) {
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' blob: data: ${gateway}`,
+    `img-src 'self' blob: data: ${gateway} https://*.googleusercontent.com`,
     `media-src 'self' blob: ${gateway}`,
     `connect-src 'self' ${gateway}`,
     "worker-src 'self' blob:",

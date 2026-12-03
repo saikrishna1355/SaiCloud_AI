@@ -51,6 +51,7 @@ import {
 } from '@/components/background-ai';
 import type { MediaItem } from '@/components/gallery';
 import PersonAvatar, { type PersonAvatarData } from '@/components/person-avatar';
+import UserAvatar from '@/components/user-avatar';
 type Trip = {
   _id: string;
   name: string;
@@ -62,7 +63,14 @@ type Trip = {
   archived: boolean;
 };
 type Me = {
-  user: { _id: string; name: string; email: string; role: string; aiProcessingEnabled?: boolean };
+  user: {
+    _id: string;
+    name: string;
+    email: string;
+    image?: string;
+    role: string;
+    aiProcessingEnabled?: boolean;
+  };
   trips: Trip[];
 };
 const links = [
@@ -215,7 +223,7 @@ export default function Workspace({ path }: { path: string[] }) {
             className="profile-button"
             onClick={() => void signOut({ callbackUrl: '/login' })}
           >
-            <span className="avatar">{me?.user.name.charAt(0) || 'S'}</span>
+            <UserAvatar name={me?.user.name} image={me?.user.image} />
             <span>
               <strong>{me?.user.name || 'Your account'}</strong>
               <small>{me?.user.role || 'Sign in to continue'}</small>
@@ -264,7 +272,7 @@ export default function Workspace({ path }: { path: string[] }) {
             <button aria-label="Notifications" onClick={() => notify('No new notifications.')}>
               <Bell size={19} />
             </button>
-            <span className="avatar small-avatar">{me?.user.name.charAt(0) || 'S'}</span>
+            <UserAvatar name={me?.user.name} image={me?.user.image} small />
           </div>
         </header>
         <main className="workspace-main">
@@ -610,7 +618,7 @@ function CreateTrip({ notify }: { notify: (s: string) => void }) {
 }
 function Members({ tripId, notify }: { tripId: string; notify: (s: string) => void }) {
   const [members, setMembers] = useState<
-      { _id: string; role: string; user?: { name: string; email: string } }[]
+      { _id: string; role: string; user?: { name: string; email: string; image?: string } }[]
     >([]),
     [invite, setInvite] = useState(''),
     [qr, setQr] = useState(''),
@@ -633,7 +641,7 @@ function Members({ tripId, notify }: { tripId: string; notify: (s: string) => vo
         <h2>Your travel companions</h2>
         {members.map((m) => (
           <div key={m._id} className="member-row">
-            <span className="avatar">{m.user?.name.charAt(0)}</span>
+            <UserAvatar name={m.user?.name} image={m.user?.image} />
             <div className="grow">
               <strong>{m.user?.name}</strong>
               <p>{m.user?.email}</p>
@@ -870,6 +878,7 @@ function Account({ me, notify }: { me: Me; notify: (s: string) => void }) {
         }}
       >
         <h2>Your profile</h2>
+        <UserAvatar name={me.user.name} image={me.user.image} />
         <label>
           Name
           <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} />
@@ -1143,7 +1152,14 @@ type AdminData = {
   videos: number;
   faces: number;
   people: number;
-  users: { _id: string; name: string; email: string; role: string; disabled?: boolean }[];
+  users: {
+    _id: string;
+    name: string;
+    email: string;
+    image?: string;
+    role: string;
+    disabled?: boolean;
+  }[];
   trips: Trip[];
   jobs: { _id: string; count: number }[];
   activeDevices: string[];
@@ -1326,7 +1342,7 @@ function Admin({ notify, storageOnly }: { notify: (s: string) => void; storageOn
             <h2>Registered users</h2>
             {data.users.map((u) => (
               <div key={u._id} className="member-row">
-                <span className="avatar">{u.name.charAt(0)}</span>
+                <UserAvatar name={u.name} image={u.image} />
                 <div className="grow">
                   <strong>{u.name}</strong>
                   <p>{u.email}</p>

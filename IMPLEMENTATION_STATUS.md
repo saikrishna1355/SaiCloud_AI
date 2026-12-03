@@ -142,3 +142,9 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - Find my photos now opens a modal with a live front-camera preview, Take selfie, Choose photo and Cancel. Camera permission/availability failures show a file-selection fallback.
 - Captured images stay on device and reuse the existing temporary embedding comparison. Closing or capturing stops camera tracks, including when permission resolves after the dialog closes. Same-file reselection works.
 - Validation: 48 tests including front-camera constraints, late permission cleanup, playback failure and permission denial; TypeScript, lint and production build. Physical camera interaction requires live device verification.
+
+## Google account profile pictures
+
+- Account navigation, Settings, trip member lists and admin user lists show each user's Google profile picture with an initial fallback on missing/failed images.
+- Existing accounts refresh their saved picture at Google sign-in. Member/admin API projections expose the image field; CSP permits Google-hosted pictures only as image resources.
+- Validation: image CSP tests, TypeScript, lint and production build.

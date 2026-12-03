@@ -223,7 +223,7 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         const users = await c.users
           .find(
             { _id: { $in: members.map((m) => m.userId) } },
-            { projection: { name: 1, email: 1 } },
+            { projection: { name: 1, email: 1, image: 1 } },
           )
           .toArray();
         return json({
@@ -1077,7 +1077,7 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
       return json({
         trips,
         users: await c.users
-          .find({}, { projection: { email: 1, name: 1, role: 1, disabled: 1 } })
+          .find({}, { projection: { email: 1, name: 1, image: 1, role: 1, disabled: 1 } })
           .limit(500)
           .toArray(),
         totalMedia: await c.media.countDocuments({}),

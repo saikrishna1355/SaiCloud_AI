@@ -31,6 +31,8 @@ export const authOptions: NextAuthOptions = {
       const pending = inviteToken ? await invitationFromToken(inviteToken) : null;
       const linkAllowed = validInvitation(pending, email);
       if (existing) {
+        if (user.image && user.image !== existing.image)
+          await c.users.updateOne({ _id: existing._id }, { $set: { image: user.image } });
         if (linkAllowed && inviteToken) await acceptInvitation(inviteToken, existing);
         return true;
       }

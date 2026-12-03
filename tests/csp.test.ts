@@ -14,6 +14,8 @@ test('CSP permits only the configured gateway for transfers, thumbnails and medi
   for (const directive of ['connect-src', 'img-src', 'media-src'])
     assert(directives.get(directive)?.includes(gateway));
   assert.deepEqual(directives.get('connect-src'), ["'self'", gateway]);
+  assert(directives.get('img-src')?.includes('https://*.googleusercontent.com'));
+  assert(!directives.get('script-src')?.includes('https://*.googleusercontent.com'));
   assert(!policy.includes('https://upload.saikrishna.website'));
   assert(!policy.includes('*.workers.dev'));
   assert(!directives.get('script-src')?.includes(gateway));

@@ -326,6 +326,14 @@ progress::-moz-progress-bar {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.avatar {
+  overflow: hidden;
+}
+.avatar > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .profile-button small {
   font-size: 11px;
   display: block;
