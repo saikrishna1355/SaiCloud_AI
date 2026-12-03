@@ -1,0 +1,19 @@
+# Dependencies (including nested worker packages)
+node_modules/
+
+# Local credentials; keep the configuration template in Git
+.env*
+.dev.vars*
+!.env.example
+
+# Build and deployment output
+.next/
+.vercel/
+.wrangler/
+*.tsbuildinfo
+coverage/
+.npm-cache/
+lint-results.json
+.artifacts/
+public/ai-models/*
+!public/ai-models/.gitkeep

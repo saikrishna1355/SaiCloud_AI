@@ -1,0 +1,162 @@
+# SaiCloud AI
+
+Your Memories. Your People. Your Cloud.
+
+A private Next.js application for shared trip originals in Google Drive, with a separately deployed Cloudflare streaming gateway and optional browser face processing. This repository contains real integration code and no demo users or fake media. It is **not connected or deployed** until you supply the configuration below. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for verification and remaining work.
+
+## Run locally
+
+Use Node.js 22.14 or newer supported by the pinned Next.js release. On Windows PowerShell use `npm.cmd` if execution policy blocks `npm.ps1`.
+
+```powershell
+npm.cmd ci
+Copy-Item .env.example .env
+npm.cmd run models:install
+```
+
+Fill `.env`, using local URLs for development:
+
+```env
+APP_URL=http://127.0.0.1:3000
+NEXTAUTH_URL=http://127.0.0.1:3000
+CLOUDFLARE_WORKER_URL=http://127.0.0.1:8787
+```
+
+Generate **three distinct** high-entropy secrets for `AUTH_SECRET`, `TRANSFER_TOKEN_SECRET`, and `GATEWAY_INTERNAL_SECRET`. Generate a separate encryption key. Run the command separately for each value; save secrets only in local ignored `.env` and your provider's secret manager:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+```
+
+All environment variables are server-only. Do not add `NEXT_PUBLIC_` prefixes to credentials. `CREDENTIAL_ENCRYPTION_KEY` must decode to exactly 32 bytes. Losing it makes the encrypted refresh token unusable; reconnect Drive to rotate.
+
+After MongoDB and OAuth setup:
+
+```powershell
+npm.cmd run db:indexes
+npm.cmd run dev
+```
+
+Open http://127.0.0.1:3000. With no configuration, the landing and sign-in pages render and protected APIs fail closed. This is a setup state, not a working storage demonstration.
+
+For the local transfer worker, create **ignored** `cloudflare-worker/.dev.vars` with `TRANSFER_TOKEN_SECRET` and `GATEWAY_INTERNAL_SECRET` matching `.env`. Start it in another terminal:
+
+```powershell
+npx.cmd wrangler dev --config cloudflare-worker/wrangler.toml --var APP_URL:http://127.0.0.1:3000 --var ALLOWED_ORIGIN:http://127.0.0.1:3000
+```
+
+Next's CSP defaults to the production gateway. For local transfers add `http://127.0.0.1:8787` to `connect-src`, `img-src`, and `media-src` in `next.config.ts` while developing; restore production-only origins before deploying. Use the exact same host in APP_URL and your browser, since mutation Origin checks are exact.
+
+## Google Cloud: user sign-in
+
+1. Create a project in [Google Cloud Console](https://console.cloud.google.com/), configure Google Auth Platform branding/audience, support email, and authorised domain `saikrishna.website`.
+2. Create a Web application OAuth client used **only** for sign-in. Set `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`.
+3. Add JavaScript origins `https://cloud.saikrishna.website` and, for development, `http://127.0.0.1:3000`.
+4. Add exact redirect URIs `https://cloud.saikrishna.website/api/auth/callback/google` and `http://127.0.0.1:3000/api/auth/callback/google`.
+5. User sign-in requests only `openid email profile`; it never requests a friend's Drive access. Set `ADMIN_EMAIL` to the verified owner email. That account bootstraps the Owner role on first Google sign-in.
+6. While the consent screen is in Testing, add every signing-in account as a test user. Invite a friend from a trip's Members page, share its email-bound link manually, and have the friend use that link with the invited Google account. The app does not send email on your behalf.
+
+Auth.js/NextAuth 4.24.15 is the stable locked release; its App Router adapter awaits Next's asynchronous headers and cookies APIs. Sessions are encrypted JWT cookies with central user-version invalidation.
+
+## Google Drive: separate storage-owner authorization
+
+1. Enable **Google Drive API** in the project that owns the storage OAuth client.
+2. Create a **separate** Web application OAuth client. Add redirect `http://127.0.0.1:8788/callback`. Put its credentials in `GOOGLE_DRIVE_CLIENT_ID` and `GOOGLE_DRIVE_CLIENT_SECRET`.
+3. Configure the consent screen and test users for that client; only the storage owner must authorise it. The setup tool requests `https://www.googleapis.com/auth/drive.file`, giving it access only to app-created/authorised files.
+4. Set the encryption key, then run:
+
+```powershell
+node scripts/authorize-drive.mjs
+```
+
+5. Open the printed Google authorization URL and sign in as the account with the existing storage subscription. The local callback verifies OAuth state, exchanges the code, creates private `SaiCloud/Trips` and `SaiCloud/Backups`, and prints an **encrypted** refresh-token configuration value and the Trips folder ID. It never prints the raw refresh or access token. Copy these to `GOOGLE_DRIVE_REFRESH_TOKEN` and `GOOGLE_DRIVE_ROOT_FOLDER_ID`. Run once per connection; repeated setup creates another root tree.
+6. Keep the same client ID and encryption key in production. The refresh token is tied to its OAuth client. Do not use an unrelated OAuth Playground client to obtain it.
+7. In Drive, verify the root and all parents have **Restricted** sharing; do not place the root under a public/shared folder. The app never adds public permissions. Newly created files inherit parent permissions, so an owner sharing the root outside the app breaks the application's privacy boundary.
+
+Google documents that external apps in **Testing** generally receive refresh tokens expiring after seven days when Drive scopes are requested. Publish the consent app to Production as appropriate; handle any verification requirements shown by Google. Production tokens can still expire or be revoked, become unused, hit per-user/client limits or be constrained by organisation policy. `invalid_grant` requires reconnecting. See [Google token expiration](https://developers.google.com/identity/protocols/oauth2#expiration). Normal user sign-in and storage reconnects remain separate.
+
+Per-trip structure: `<Trips folder>/<trip UUID>/Originals/{Photos,Videos,Other}`, `Thumbnails`, `Previews`. Albums and people associations are virtual metadata and never duplicate originals. The Backups folder is reserved; automatic metadata backup is not implemented.
+
+## MongoDB Atlas Free
+
+1. Create an Atlas **Free** cluster in an appropriate nearby region and a least-privilege database user with `readWrite` on `saicloud`.
+2. Add development IPs and production connectivity to the network access list. Vercel Hobby has no fixed egress by default; if you must use an open IP allowlist, require a strong unique password and TLS. Choose stricter egress connectivity if you can supply it.
+3. Copy the `mongodb+srv://` URI to `MONGODB_URI`, URL-encoding the password. Set `MONGODB_DB=saicloud`.
+4. Run `npm run db:indexes` once against that database before serving requests. It creates unique checksums/memberships/jobs and query/TTL indexes. Transactions require a replica set; Atlas provides one. A standalone local mongod is insufficient.
+5. Configure usage alerts. [Atlas Free limits](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/) constrain database size, throughput, connections and transfer. Five TB of Drive capacity does not fit unlimited face metadata in Atlas Free. The app uses small connection pools, binary embeddings, 30-day audit TTLs and two-minute rate-limit TTLs. Monitor actual usage and disable processing before filling the database.
+
+## Cloudflare Worker deployment
+
+The repository root owns the lockfile and dependencies; deploy from it. No media is persisted in the Worker.
+
+```powershell
+npx.cmd wrangler login
+npx.cmd wrangler secret put TRANSFER_TOKEN_SECRET --config cloudflare-worker/wrangler.toml
+npx.cmd wrangler secret put GATEWAY_INTERNAL_SECRET --config cloudflare-worker/wrangler.toml
+npm.cmd run worker:deploy
+```
+
+Set these to the same values as Vercel. `APP_URL` and exact `ALLOWED_ORIGIN` are in `cloudflare-worker/wrangler.toml`. The native `RATE_LIMITER` binding is required and fails closed if missing. The Worker has no Drive owner credentials; it obtains a token only over a secret-authenticated call to Next's internal gateway endpoint.
+
+Add `saikrishna.website` to Cloudflare DNS if necessary, then uncomment the custom-domain route for `upload.saikrishna.website` in wrangler.toml and deploy again. Cloudflare provisions the Worker custom hostname and HTTPS certificate. Do not point the upload hostname to Vercel. Use `CLOUDFLARE_WORKER_URL=https://upload.saikrishna.website`.
+
+Keep Worker observability and request URL logging disabled: media URLs contain short-lived transfer tokens for native image/video elements. Do not enable third-party analytics on transfer routes. Keep `APP_URL` pointed at the fixed production app; arbitrary upstream forwarding is not supported. If Vercel deployment protection is enabled, explicitly permit this internal endpoint using a configured provider bypass; do not disable endpoint authentication.
+
+Architecture: the browser requests a metadata-only upload session; Next initializes Drive resumable upload and encrypts the session URL in MongoDB. Browser sends sequential 32 MiB aligned chunks through the Worker, with at most three files in parallel. The gateway handles Drive 308 responses, confirmed ranges and streaming fixed-length request bodies. Client queries confirmed offsets before retries and after resume. Direct Drive uploads are deliberately not enabled because a resumable session URL is itself a write capability; this implementation uses the secure gateway path consistently. No multi-GB request traverses Vercel. See [Drive resumable uploads](https://developers.google.com/workspace/drive/api/guides/manage-uploads).
+
+The [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) include finite requests, CPU, memory and request-body limits. The default 32 MiB chunks are below the documented Free-domain 100 MB body limit, but the application does not guarantee 20 GB success across all devices/provider policies. Drive storage/daily upload limits, account policies, mobile suspension and network conditions still apply. Usage beyond free allowances may pause service; this app does not auto-upgrade accounts.
+
+## Vercel deployment
+
+```powershell
+npx.cmd vercel login
+npx.cmd vercel link
+npx.cmd vercel env add MONGODB_URI production
+# Repeat for every populated variable in .env.example.
+npx.cmd vercel --prod
+```
+
+Use the Next.js framework preset, Node 22, and the checked-in `vercel.json`. It installs local model weights before the build. Set every environment value in `.env.example`; secret values must be entered through the dashboard or interactive CLI, never committed. `APP_URL` and `NEXTAUTH_URL` must both be `https://cloud.saikrishna.website`. Do not expose secrets through build configuration or public environment variables.
+
+In Project → Settings → Domains, add `cloud.saikrishna.website`. Create the CNAME record **exactly as supplied by Vercel** for that project. If your DNS is on Cloudflare, use DNS-only for the Vercel app hostname during validation. Wait for domain verification and a valid HTTPS certificate. Confirm the Google OAuth callback matches the production hostname exactly; preview deployments need separate explicit configuration and should not share production OAuth blindly.
+
+The default headers contain production gateway origins. Change all CSP media/image/connect sources if you intentionally use another gateway hostname. Vercel functions handle JSON metadata, a bounded <=400 KB JPEG thumbnail, token refresh and a 32-byte Drive validation range; originals and archive bytes use the Worker. [Vercel Hobby](https://vercel.com/docs/plans/hobby) has finite resource quotas and usage terms. The ₹0 target depends on eligible use remaining within all provider free allowances and your existing Drive subscription; no cost guarantee is made.
+
+## Checks
+
+```powershell
+npm.cmd run typecheck
+npm.cmd run lint
+npm.cmd test
+npm.cmd run models:install
+npm.cmd run build
+npx.cmd wrangler deploy --dry-run --config cloudflare-worker/wrangler.toml
+npm.cmd audit --omit=dev
+# With a local production server running:
+node scripts/smoke.mjs
+```
+
+The database tests start a disposable local replica set, not your configured Atlas database. The test harness may download MongoDB from its official distribution on first use. To use a preinstalled binary, set `MONGOMS_SYSTEM_BINARY` to its absolute path; tests request version 7.0.24. Unit gateway tests use explicit provider-response fixtures and do not claim a live Drive connection.
+
+## Production smoke test — required before inviting a group
+
+1. Confirm `/api/health` returns configured=true. This checks configuration presence, not provider connectivity. Visit Owner sign-in, create a trip, and verify its private Drive folders.
+2. Invite two different Google accounts. Use the links with matching accounts. A non-invited new account must be denied; a mismatched or expired invitation must fail. Verify Viewer cannot upload or mutate albums and Contributor cannot invite or open admin metadata.
+3. Upload a JPEG and an MP4 from each contributor. Confirm originals in Drive, file size and MD5 in API completion, thumbnails for browser-decodable images, gallery rendering and downloads. Verify original byte equality independently.
+4. Upload a large file, pause between chunks, resume, disconnect/reconnect, and reload the tab. Reselect the same file when requested; verify checksum matching and confirmed-offset resume. Inspect network traffic: large PUTs go only to the Worker, never `/api`. Test one representative >4 GB file and then a 20 GB file if your account/device limits permit. Duplicate uploads should warn; cancel frees reservations.
+5. Verify video seeking yields HTTP 206 and matching Content-Range. Save an individual original; save a multi-file ZIP on a browser with `showSaveFilePicker`. Cancel it. On an unsupported browser use individual downloads; there is no in-memory multi-GB ZIP fallback.
+6. Enable uploader consent, then device trip consent under Settings. Open `/admin/ai` as an authorised contributor and explicitly start processing. Use two devices; each should lease a separate job. Close one device and verify lease recovery after two minutes. Confirm face groups appear on another device without inference and rename/merge/split/remove controls persist changes.
+7. Withdraw source consent while a job is active: completion must fail and no new face data should appear. Delete all trip biometrics as a trip admin and verify processing cannot repopulate them without renewed consent. Try selfie search only with your own consenting selfie; verify the image itself is not uploaded.
+8. From a separate account with no trip membership, attempt the trip, media access-token, people and upload endpoints using known IDs. All must deny access. Remove a member, restrict a user and invalidate all sessions; verify denial. Modify/expire transfer tokens, attempt a bad CORS origin, unaligned ranges and arbitrary upstream URLs: all must fail.
+9. Archive/reopen the trip, soft-delete/restore a file, change trip quota and disable uploads. Gallery listing must never fetch originals. Check provider dashboards for secrets/token URLs in logs and for resource usage.
+10. Inspect the `.next/static` bundle for real secret values before deploying with secrets. Configuration *names* in documentation are not secrets. Never put test or production secrets in source to perform this check.
+
+Run “Release expired reservations” under Administration after abandoned sessions expire (six days). The action handles 50 records per invocation; repeat if requested. It releases metadata reservations only. Orphan Drive uploads and thumbnail replacement cleanup require owner inspection; the app does not permanently delete originals or auto-empty trash.
+
+## Feature and operational notes
+
+The gallery uses cursor pagination and TanStack row virtualization, JPEG thumbnails, list/grid view, multi-select, favourites, filters and a full-screen keyboard/swipe/zoom viewer. Thumbnail generation is best-effort for browser-supported images <=64 MiB. HEIC, RAW and video posters may remain original-only placeholders. ZIP exports stream sequential originals directly to a disk-backed WritableStream; album enumeration is paginated. Browser-native individual downloads may resume if the browser supports Range and you obtain a fresh access URL.
+
+Face processing runs in an OffscreenCanvas Web Worker using WebGL2 or CPU fallback; unsupported devices report an error. The model assets are same-origin and cached by HTTP. WebGPU/WASM switching, robust offline caching, face thumbnail crops, masonry packing, automatic battery policy, preview transcoding, user-specific storage quotas and richer reporting remain unfinished. Face corrections currently show detection IDs/confidences rather than cropped faces. Person listing is capped at 500, central matching at 1,000 people/trip, per-person enumeration at 10,000 detections, favourite enumeration at 10,000, and correction listing at 200. These MVP safety bounds are not a scalability claim.
+
+See [security model](docs/SECURITY.md) and [model licenses and limitations](docs/MODELS.md). Model outputs from authorised browsers are untrusted, face matching is approximate, and a group must have participants' permission. Semantic search, OCR, perceptual duplicates, quality scoring, maps and memories are future extension points only.

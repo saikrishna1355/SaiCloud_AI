@@ -1,0 +1,64 @@
+# Implementation status — 3 December 2026
+
+## Delivery state
+
+Implemented application and deployment configuration in `D:\Sai\drive`. **Not deployed or verified against live Google Drive, Google OAuth, Atlas or Cloudflare.** No credentials were supplied. Production acceptance is therefore not complete, and the full requested feature set is not finished. There are no fabricated integration results, demo users or sample media.
+
+## Implemented
+
+- Next.js App Router, TypeScript, Tailwind, shadcn-style Button using Radix/CVA, Lucide and Motion; landing/sign-in, desktop navigation, mobile navigation, light/dark themes, setup/error/empty/loading states and notifications.
+- All named routes, plus trip selection for People/Uploads, invitation acceptance and contributor access to the opted-in AI processing page.
+- Google authentication through stable Auth.js/NextAuth 4; verified email, invitation-only registration, Owner bootstrap, global/trip role enforcement, trip membership management, expiring email-bound invitation links and QR codes, profile update, logout and session-version invalidation.
+- Typed MongoDB collections and indexes, compact binary face embeddings, short-lived rate limits, audit retention, trip quota reservations and transactional upload finalization.
+- Separate encrypted owner OAuth credentials, refresh-token renewal, private Drive folders, resumable initialization, Drive quota/metadata queries, generated file IDs, size/MD5/signature verification and transient metadata API backoff.
+- Independent streaming Cloudflare Worker, exact CORS, signed five-minute transfer claims, live membership checks, fixed upstream allowlist, Range streaming, native rate limits, content bounds/signatures, FixedLengthStream upload forwarding, Drive 308 acknowledgements and status queries. Owner OAuth tokens and session URLs never go to clients.
+- Browser upload queue: incremental SHA-256/MD5 hashing, bounded Blob slicing, sequential 32 MiB chunks, three concurrent files, server-offset retries, progress/speed/ETA, pause/resume/retry/cancel, IndexedDB recovery and checksum-verified reselection. Active checksum uniqueness prevents concurrent duplicate sessions; gallery originals are not duplicated by albums or people.
+- Best-effort JPEG thumbnails, EXIF capture dates/dimensions and explicit GPS metadata inclusion. Original files remain unchanged.
+- Cursor-paginated, row-virtualized grid/list gallery, filename search, trip/album/uploader/media filters, upload/capture date ordering, multi-select, select-loaded, favourites, trash/restore, virtual album create/rename/move, trip archive/reopen, full-screen viewer with keyboard/swipe/zoom/pan/video controls and metadata.
+- Original downloads and disk-streamed ZIPs for selected files, people albums and full trips; whole-album ZIP enumeration is paginated. Individual-download fallback and ZIP cancellation are implemented.
+- Human.js worker inference, same-origin model installation/cache headers, face detection/embeddings, cosine clustering, job states, atomic leases, heartbeat, retries, model idempotency and central transactional cluster serialization. Consent gates processing, source withdrawal cancels pending jobs, and transactional trip biometric deletion blocks concurrent repopulation.
+- People albums, renaming, face correction APIs/UI (merge/split/remove), and explicit-consent selfie search using temporary embeddings; selfie pixels remain on-device.
+- Administration: Drive quota, media/photo/video/user/face/person counts, trip storage, job state/device counts, activity logs, uploads/processing switches, threshold, trip quotas, user restriction and expired reservation release.
+- `.env.example`, Vercel configuration, wrangler configuration, local owner OAuth setup utility, index/model scripts, deployment and smoke-test instructions, security/privacy documentation and model license notices.
+
+## Tested locally
+
+- TypeScript: passed.
+- ESLint: passed after framework-appropriate configuration (direct image URLs avoid routing originals through an image proxy; TanStack virtualization is not React-compiler memoized; effects synchronize external browser state).
+- Automated tests: **16 passed**. Tests cover AES-GCM tamper detection, transfer token scope/expiry/audience, SSRF rejection, MIME/signature and metadata constraints, confirmed upload offsets, face similarity boundaries, bounded request reads, fragmented aligned streaming chunks, Range forwarding, CORS, native rate limits and Drive 308 responses.
+- Disposable MongoDB replica-set test: passed unique membership enforcement, actual trip permission denial, disabled-user denial, concurrent quota reservation bounds, single-worker acquisition, expired-lease recovery and transaction rollback. A cached MongoDB 7.0.24 binary was used. The harness emits a benign connection-reset diagnostic while tearing down its temporary replica set; the test exits successfully.
+- Production Next.js build: passed before the final metadata/correction additions; final rebuild recorded below after completion.
+- Cloudflare Worker production bundle dry-run: passed; final dry-run recorded below after completion. Dry-run is not live Cloudflare deployment.
+- Production dependency advisory audit: **0 known vulnerabilities** at the time checked.
+- HTTP smoke checks: landing, login, dashboard and health returned 200. Missing configuration is now explicitly handled as 503 by protected metadata APIs; final HTTP check recorded below. No user data is rendered without successful authenticated API access.
+- Visual/browser QA: **blocked** because the browser automation host is unavailable. No screenshot or real-device verification is claimed.
+
+## Required configuration / blocked acceptance
+
+Supply MongoDB Atlas URI and database name; user Google OAuth client; separate storage-owner Drive OAuth client and encrypted refresh token; private Drive Trips folder ID; Owner email; Auth.js, transfer and gateway secrets; encryption key; Vercel/Cloudflare accounts and DNS access. Use the setup utility locally instead of sending raw tokens in chat.
+
+Acceptance criteria 1–12 and real-device AI accuracy require the production smoke procedure with those accounts. In particular, real JPEG/MP4 and >4 GB/20 GB transfers, cross-user uploads, restart recovery, browser face inference and cross-device people visibility have **not** been exercised against live providers. The code supports them but that is not a claim of integration success. Deployment and DNS cannot be completed without account access/configuration.
+
+## Remaining features and limitations
+
+- Direct browser-to-Drive transfers are not enabled; all original transfers use the implemented secure streaming gateway. Live provider transfer architecture remains unverified.
+- True masonry packing, face-crop person thumbnails, cover-photo selection, rich date-section timelines, automatic video/HEIC/RAW previews and transcoding are unfinished. Unsupported media has honest placeholders and original downloads.
+- WebGPU/WASM selection, browsers without OffscreenCanvas, automatic battery/thermal policies, offline model/service-worker caching, calibration and face-accuracy/bias evaluation are pending. Worker WebGL2/CPU paths require real-device validation.
+- Corrections list detection IDs/confidences rather than cropped faces. Person lists/matching/face/favourite enumeration have MVP caps documented in README. Large corrections and unlimited-scale datasets are not supported.
+- Existing source consent can enqueue at most 1,000 prior photos per consent action; new uploads enqueue incrementally. Reprocessing across model versions needs an explicit migration tool. Three-attempt exhausted jobs remain failed for inspection.
+- `sessions` is defined/indexed but JWT sessions are in use; automatic metadata backup, orphan Drive-file cleanup, thumbnail replacement cleanup and permanent trash purge are not implemented. Soft-deleted originals continue consuming storage. Expired upload reservation release is an admin action, not a scheduler.
+- Global role promotion UI, contributor-specific quotas, storage by contributor reporting, upload history charts and richer audit filtering are pending. Trip Admin promotion and user restriction work; global Owner initializes automatically.
+- Viewer URLs expire after five minutes for new Range requests; a long-open video may need reopening. ZIP/individual download resumability depends on browser/Range support; an interrupted ZIP must restart. ZIP disk streaming requires the File System Access API.
+- SVG/HTML/executables are rejected. RAW/TIFF signature checks are container-level, not full decoder validation or malware scanning. Original-byte SHA-256 is a client claim; Drive MD5 and byte size are independently verified. No paid scanning service is used.
+- Parent Drive permissions are an owner responsibility: a shared/public root would invalidate private-storage assumptions. Face consent is a group workflow, not a verified identity/rights system. Client AI results can be fabricated by an authorised processor.
+- No guarantee of ₹0 at arbitrary scale: all provider quotas and terms apply. Monitor Atlas metadata/embedding capacity independently of Drive's 5 TB original storage. Nothing is configured to auto-upgrade billing.
+- Semantic CLIP search, OCR, perceptual duplicates, quality/blurry scoring, object tags, maps, smart highlights and memories are future features only.
+
+## Final verification
+
+- Final production build passed after the trip controls, corrections, metadata and export additions. Next.js 16.5.0, React 19.3.1, NextAuth 4.24.15 and Human 3.3.6 are recorded in package-lock.json.
+- Final TypeScript and ESLint checks passed with zero warnings. All 16 tests passed again.
+- Final Worker dry-run passed (approximately 805 KiB uncompressed / 130 KiB gzip).
+- The compiled `.next/static` tree contains none of the owner refresh-token, client-secret, credential-encryption-key, internal-gateway-secret or MongoDB URI configuration references searched. No real secrets were available for value-based scanning.
+- Git was initialized, but Windows assigned its metadata to the sandbox account. Changing ownership was denied by the operating system. A scoped invocation works: `git -c safe.directory=D:/Sai/drive status`. No global Git trust setting was changed and no commit was created.
+- Final production HTTP smoke passed: landing/login/dashboard 200 with security headers; unauthenticated me/media/admin/uploads 401; unauthenticated internal gateway 403; health configured=false. Unknown pages render the not-found UI; streamed App Router responses may carry HTTP 200. Tests used a disposable local session secret and no provider credentials.
