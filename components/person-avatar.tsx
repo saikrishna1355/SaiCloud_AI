@@ -2,7 +2,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/uploads/client';
 import { faceCrop } from '@/lib/ai/avatar';
-export type PersonAvatarData = { mediaId: string; box: number[]; width?: number; height?: number };
+export type PersonAvatarData = {
+  mediaId: string;
+  box: number[];
+  width?: number;
+  height?: number;
+  previewUrl?: string;
+};
 export default function PersonAvatar({
   avatar,
   name,
@@ -11,17 +17,24 @@ export default function PersonAvatar({
   name: string;
 }) {
   const ref = useRef<HTMLDivElement>(null),
+    refreshed = useRef(false),
     [src, setSrc] = useState(''),
     [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null),
     [failed, setFailed] = useState(false);
   const mediaId = avatar?.mediaId;
+  const previewUrl = avatar?.previewUrl;
   useEffect(() => {
     setSrc('');
     setFailed(false);
     setDimensions(null);
+    refreshed.current = false;
     if (!mediaId) return;
     let live = true;
     const load = () => {
+      if (previewUrl) {
+        setSrc(previewUrl);
+        return;
+      }
       void api<{ url: string }>(`media/${mediaId}/access?thumbnail=true`)
         .then((result) => {
           if (live) setSrc(result.url);
@@ -50,7 +63,7 @@ export default function PersonAvatar({
       live = false;
       observer.disconnect();
     };
-  }, [mediaId]);
+  }, [mediaId, previewUrl]);
   let width = avatar?.width,
     height = avatar?.height;
   if (
@@ -75,7 +88,16 @@ export default function PersonAvatar({
               height: e.currentTarget.naturalHeight,
             })
           }
-          onError={() => setFailed(true)}
+          onError={() => {
+            if (!previewUrl || refreshed.current) {
+              setFailed(true);
+              return;
+            }
+            refreshed.current = true;
+            void api<{ url: string }>(`media/${mediaId}/access?thumbnail=true`)
+              .then((result) => setSrc(result.url))
+              .catch(() => setFailed(true));
+          }}
         />
       ) : (
         <span className="person-avatar-fallback">

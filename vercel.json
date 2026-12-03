@@ -1,4 +1,5 @@
 {
   "framework": "nextjs",
+  "regions": ["bom1"],
   "buildCommand": "npm run models:install && npm run build"
 }

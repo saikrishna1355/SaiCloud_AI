@@ -148,3 +148,10 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - Account navigation, Settings, trip member lists and admin user lists show each user's Google profile picture with an initial fallback on missing/failed images.
 - Existing accounts refresh their saved picture at Google sign-in. Member/admin API projections expose the image field; CSP permits Google-hosted pictures only as image resources.
 - Validation: image CSP tests, TypeScript, lint and production build.
+
+## Photo and People performance
+
+- Live baseline: media list about 1.98–2.00 seconds, People about 2.20–2.23 seconds, before individual preview-access calls. Headers showed Mumbai ingress with US iad1 execution; configured Mumbai bom1 for subsequent Vercel deployments.
+- Gallery and People responses now include request-scoped five-minute signed preview URLs, deduplicated for shared avatar photos. Gateway still validates current membership and media access; lists remain private/no-store. Failed/expired URLs retain an access refresh path.
+- Removed redundant JWT user lookups when session version is already present; currentUser still checks disabled/revoked sessions on every request. People reads no longer fetch optional Drive dimensions.
+- Validation: 49 tests including URL scope/expiry, TypeScript, lint and production build.

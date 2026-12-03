@@ -1,5 +1,4 @@
 import { collections } from '@/lib/database/db';
-import { drive } from '@/lib/storage/drive';
 export async function peopleWithAvatars(tripId: string) {
   const c = await collections(),
     people = await c.people
@@ -16,36 +15,6 @@ export async function peopleWithAvatars(tripId: string) {
       { projection: { _id: 1, thumbnailId: 1, width: 1, height: 1, driveId: 1 } },
     )
     .toArray();
-  await Promise.all(
-    media
-      .filter((m) => m.thumbnailId && (!m.width || !m.height))
-      .slice(0, 12)
-      .map(async (m) => {
-        try {
-          const metadata = await (
-            await drive(
-              `files/${encodeURIComponent(m.driveId)}?fields=imageMediaMetadata(width,height)`,
-            )
-          ).json();
-          const info = metadata.imageMediaMetadata;
-          if (
-            Number.isInteger(info?.width) &&
-            Number.isInteger(info?.height) &&
-            info.width > 0 &&
-            info.height > 0
-          ) {
-            m.width = info.width;
-            m.height = info.height;
-            await c.media.updateOne(
-              { _id: m._id, tripId },
-              { $set: { width: m.width, height: m.height } },
-            );
-          }
-        } catch {
-          /* Metadata enrichment is optional; the private photo remains a usable avatar. */
-        }
-      }),
-  );
   return people.map((person) => {
     const options = faces
       .filter((f) => f.personId === person._id)

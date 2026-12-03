@@ -28,6 +28,7 @@ import { acquireJob, enqueueConsentedPhotos } from '@/services/processing';
 import { uploadConsent } from '@/lib/ai/consent';
 import { INVITE_COOKIE, invitationFromToken, acceptInvitation } from '@/services/invitations';
 import { peopleWithAvatars } from '@/services/people';
+import { previewSigner } from '@/lib/security/preview';
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
@@ -518,8 +519,27 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         await audit(user._id, `people.${b.action}`, tripId);
         return json({ ok: true });
       }
-      if (path[2] === 'people' && method === 'GET')
-        return json({ people: await peopleWithAvatars(tripId) });
+      if (path[2] === 'people' && method === 'GET') {
+        const sign = previewSigner(user._id);
+        const people = await peopleWithAvatars(tripId);
+        return json({
+          people: await Promise.all(
+            people.map(async (person) => ({
+              ...person,
+              avatar: person.avatar
+                ? {
+                    ...person.avatar,
+                    previewUrl: await sign({
+                      _id: person.avatar.mediaId,
+                      tripId,
+                      thumbnailId: 'available',
+                    }),
+                  }
+                : null,
+            })),
+          ),
+        });
+      }
       if (path[2] === 'people' && path[3] && method === 'PATCH') {
         await member(user._id, tripId, [...writeRoles]);
         const { name } = z.object({ name: z.string().min(1).max(80) }).parse(await body(req));
@@ -587,8 +607,18 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         .find({ userId: user._id, mediaId: { $in: items.map((m) => m._id) } })
         .toArray();
       const last = items.at(-1);
+      const sign = previewSigner(user._id);
       return json({
-        items: items.map((m) => ({ ...m, favourite: favs.some((f) => f.mediaId === m._id) })),
+        items: await Promise.all(
+          items.map(async (m) => ({
+            ...m,
+            favourite: favs.some((f) => f.mediaId === m._id),
+            previewUrl:
+              !m.deletedAt && (m.thumbnailId || m.mime.startsWith('image/'))
+                ? await sign(m)
+                : undefined,
+          })),
+        ),
         cursor:
           items.length === 60 && last
             ? Buffer.from(JSON.stringify([last[dateField] || last.createdAt, last._id])).toString(

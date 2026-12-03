@@ -34,6 +34,7 @@ export type MediaItem = {
   latitude?: number;
   longitude?: number;
   thumbnailId?: string;
+  previewUrl?: string;
   favourite: boolean;
   deletedAt?: string;
 };
@@ -289,6 +290,12 @@ function Thumbnail({ item }: { item: MediaItem }) {
   useEffect(() => {
     let live = true;
     setSrc('');
+    if (item.previewUrl && originalFor !== item._id) {
+      setSrc(item.previewUrl);
+      return () => {
+        live = false;
+      };
+    }
     if (canPreview)
       void api<{ url: string }>(`media/${item._id}/access${thumbnail ? '?thumbnail=true' : ''}`)
         .then((r) => {
@@ -300,7 +307,7 @@ function Thumbnail({ item }: { item: MediaItem }) {
     return () => {
       live = false;
     };
-  }, [item._id, thumbnail, canPreview]);
+  }, [item._id, item.previewUrl, originalFor, thumbnail, canPreview]);
   return src ? (
     <img
       src={src}
@@ -308,7 +315,7 @@ function Thumbnail({ item }: { item: MediaItem }) {
       alt={item.name}
       onError={() => {
         setSrc('');
-        if (thumbnail) setOriginalFor(item._id);
+        if (thumbnail || (item.previewUrl && originalFor !== item._id)) setOriginalFor(item._id);
       }}
     />
   ) : (

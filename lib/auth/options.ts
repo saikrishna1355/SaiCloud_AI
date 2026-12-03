@@ -67,7 +67,7 @@ export const authOptions: NextAuthOptions = {
       return true;
     },
     async jwt({ token }) {
-      if (token.email) {
+      if (token.email && token.version === undefined) {
         const u = await (await collections()).users.findOne({ email: token.email.toLowerCase() });
         if (token.version === undefined) token.version = u?.sessionVersion;
       }
