@@ -56,6 +56,12 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 
 ## Final verification
 
+### Configurable transfer gateway CSP
+
+- Fixed the static CSP that blocked a configured `workers.dev` gateway while only allowing the production custom domain. Next now derives the exact transfer/image/media origin from `CLOUDFLARE_WORKER_URL` at build time.
+- Kept the origin allowance narrow: no Workers wildcard or gateway script permission. Invalid schemes and embedded credentials are rejected; loopback HTTP is supported for local development.
+- Added three passing CSP regression tests covering the reported Worker hostname, custom/default/local origins and unsafe configurations. A Vercel redeployment and browser reload are required for updated response headers.
+
 ### Drive configuration repair after deployment
 
 - Investigated a reported production trip-creation 500 and storage dashboard failure. Local configuration contained a raw refresh token where the application expects AES-GCM ciphertext, and the configured Drive root returned 404.

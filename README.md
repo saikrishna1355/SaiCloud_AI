@@ -45,7 +45,7 @@ For the local transfer worker, create **ignored** `cloudflare-worker/.dev.vars` 
 npx.cmd wrangler dev --config cloudflare-worker/wrangler.toml --var APP_URL:http://127.0.0.1:3000 --var ALLOWED_ORIGIN:http://127.0.0.1:3000
 ```
 
-Next's CSP defaults to the production gateway. For local transfers add `http://127.0.0.1:8787` to `connect-src`, `img-src`, and `media-src` in `next.config.ts` while developing; restore production-only origins before deploying. Use the exact same host in APP_URL and your browser, since mutation Origin checks are exact.
+Next's CSP derives its exact transfer, thumbnail and media origin from `CLOUDFLARE_WORKER_URL`. Set it to `http://127.0.0.1:8787` for local development. No source edit is needed when switching between a Workers hostname and a custom domain. Use the exact same host in APP_URL and your browser, since mutation Origin checks are exact.
 
 ## Google Cloud: user sign-in
 
@@ -131,7 +131,7 @@ Use the Next.js framework preset, Node 22, and the checked-in `vercel.json`. It 
 
 In Project → Settings → Domains, add `cloud.saikrishna.website`. Create the CNAME record **exactly as supplied by Vercel** for that project. If your DNS is on Cloudflare, use DNS-only for the Vercel app hostname during validation. Wait for domain verification and a valid HTTPS certificate. Confirm the Google OAuth callback matches the production hostname exactly; preview deployments need separate explicit configuration and should not share production OAuth blindly.
 
-The default headers contain production gateway origins. Change all CSP media/image/connect sources if you intentionally use another gateway hostname. Vercel functions handle JSON metadata, a bounded <=400 KB JPEG thumbnail, token refresh and a 32-byte Drive validation range; originals and archive bytes use the Worker. [Vercel Hobby](https://vercel.com/docs/plans/hobby) has finite resource quotas and usage terms. The ₹0 target depends on eligible use remaining within all provider free allowances and your existing Drive subscription; no cost guarantee is made.
+Set `CLOUDFLARE_WORKER_URL` to your actual HTTPS Worker address, including a `workers.dev` address if no custom domain is configured. The build permits that exact origin in CSP `connect-src`, `img-src` and `media-src`; it does not allow all Workers hosts. Environment changes require a new Vercel build/deployment and a page reload to receive updated headers. Vercel functions handle JSON metadata, a bounded <=400 KB JPEG thumbnail, token refresh and a 32-byte Drive validation range; originals and archive bytes use the Worker. [Vercel Hobby](https://vercel.com/docs/plans/hobby) has finite resource quotas and usage terms. The ₹0 target depends on eligible use remaining within all provider free allowances and your existing Drive subscription; no cost guarantee is made.
 
 ## Checks
 
