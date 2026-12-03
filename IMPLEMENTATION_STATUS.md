@@ -56,6 +56,13 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 
 ## Final verification
 
+### Duplicate-safe bulk upload admission
+
+- Moved admission error handling inside the file loop so duplicates and individual failures cannot discard the remaining selection. Added a stable duplicate error code while retaining compatibility with earlier duplicate responses.
+- Duplicate files already uploaded or in the local queue are shown as Skipped, excluded from upload byte totals and preserved as skipped in IndexedDB. They can be dismissed without calling a server upload endpoint. Paused/interrupted uploads retain their resume path, and failed local admissions can be reselected/retried.
+- Added queued/resumed/skipped/failed summaries and kept the existing three-file transfer concurrency. Synchronized queue refs during progress updates to avoid losing queued rows while another file finishes.
+- Four regression tests passed for duplicates at the start/middle, continued admission after quota/network failures, legacy duplicate classification and summary outcomes. Browser visual verification remains pending.
+
 ### Live upstream and browser acknowledgement repair
 
 - Reproduced the 502 with a data-free status probe before any Google file access. The authorization fetch used `redirect: error`, which is not enabled for the configured Cloudflare compatibility date. Switched to manual redirect handling with explicit rejection of 3xx responses, preventing credential forwarding while remaining runtime-compatible.

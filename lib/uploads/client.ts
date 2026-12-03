@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { createSHA256, createMD5 } from 'hash-wasm';
 import { acknowledgedOffset } from './protocol';
+import { ApiError } from './batch';
 export interface LocalUpload {
   id: string;
   tripId: string;
@@ -13,6 +14,8 @@ export interface LocalUpload {
   status: string;
   mime: string;
   aiConsent: boolean;
+  localOnly?: boolean;
+  error?: string;
 }
 export const cache = new Dexie('saicloud-v1') as Dexie & {
   uploads: EntityTable<LocalUpload, 'id'>;
@@ -31,7 +34,7 @@ export async function api<T = Record<string, unknown>>(
     signal,
   });
   const data = await r.json();
-  if (!r.ok) throw new Error(data.error || 'Request failed');
+  if (!r.ok) throw new ApiError(data.error || 'Request failed', r.status, data.code);
   return data;
 }
 export async function checksums(file: File, onProgress?: (p: number) => void) {

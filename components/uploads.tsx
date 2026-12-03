@@ -1,10 +1,11 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { UploadCloud, Pause, Play, X, CheckCircle2, FileUp } from 'lucide-react';
+import { UploadCloud, Pause, Play, X, CheckCircle2, FileUp, SkipForward } from 'lucide-react';
 import { api, cache, checksums, sendFile, type LocalUpload } from '@/lib/uploads/client';
 import { bytes } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import exifr from 'exifr';
+import { admitBatch, type Admission } from '@/lib/uploads/batch';
 type Row = LocalUpload & { file?: File; error?: string; speed?: number };
 export default function Uploads({
   tripId,
@@ -21,11 +22,17 @@ export default function Uploads({
     input = useRef<HTMLInputElement>(null),
     processing = useRef(false);
   function update(id: string, patch: Partial<Row>) {
-    setRows((prev) => {
-      const next = prev.map((r) => (r.id === id ? { ...r, ...patch } : r));
-      rowsRef.current = next;
-      return next;
-    });
+    rowsRef.current = rowsRef.current.map((r) => (r.id === id ? { ...r, ...patch } : r));
+    setRows(rowsRef.current);
+  }
+  function append(row: Row) {
+    rowsRef.current = [...rowsRef.current, row];
+    setRows(rowsRef.current);
+  }
+  function persist(row: Row) {
+    void cache.uploads
+      .put({ ...row, file: undefined } as LocalUpload)
+      .catch(() => notify('Local queue recovery could not be saved. Keep this tab open.'));
   }
   useEffect(() => {
     let live = true;
@@ -37,7 +44,7 @@ export default function Uploads({
         if (live) {
           const restored = saved.map((r) => ({
             ...r,
-            status: r.status === 'complete' ? 'complete' : 'reselect',
+            status: ['complete', 'skipped'].includes(r.status) ? r.status : 'reselect',
           }));
           rowsRef.current = restored;
           setRows(restored);
@@ -53,74 +60,133 @@ export default function Uploads({
     if (!files || processing.current) return;
     processing.current = true;
     try {
-      for (const file of Array.from(files)) {
-        notify(`Checking ${file.name}…`);
-        const sums = await checksums(file);
-        const existing = rowsRef.current.find(
-          (r) => r.sha256 === sums.sha256 && r.size === file.size && r.status !== 'complete',
-        );
-        if (existing) {
-          update(existing.id, { file, status: 'queued', error: undefined });
-          continue;
-        }
-        let mime = file.type;
-        if (
-          ['cr2', 'cr3', 'nef', 'arw', 'dng', 'raf', 'orf', 'rw2'].includes(
-            file.name.split('.').pop()?.toLowerCase() || '',
-          )
-        )
-          mime = 'application/octet-stream';
-        if (!mime) {
-          const ext = file.name.split('.').pop()?.toLowerCase();
-          mime = ['heic', 'heif'].includes(ext || '')
-            ? 'image/heic'
-            : ['mov'].includes(ext || '')
-              ? 'video/quicktime'
-              : 'application/octet-stream';
-        }
-        let metadata: Record<string, unknown> = {};
-        try {
-          const exif = await exifr.parse(file);
-          if (exif) {
-            metadata = {
-              capturedAt: exif.DateTimeOriginal?.toISOString(),
-              width: exif.ExifImageWidth,
-              height: exif.ExifImageHeight,
-              ...(location ? { latitude: exif.latitude, longitude: exif.longitude } : {}),
-            };
+      const summary = await admitBatch(
+        Array.from(files),
+        async (file): Promise<Admission> => {
+          const previousFailure = rowsRef.current.find(
+            (r) =>
+              r.localOnly &&
+              r.status !== 'skipped' &&
+              r.name === file.name &&
+              r.size === file.size &&
+              r.lastModified === file.lastModified,
+          );
+          if (previousFailure) {
+            rowsRef.current = rowsRef.current.filter((r) => r.id !== previousFailure.id);
+            setRows(rowsRef.current);
+            void cache.uploads.delete(previousFailure.id).catch(() => {});
           }
-        } catch {
-          /* EXIF is optional; an unsupported decoder never blocks originals. */
-        }
-        const server = await api<{ _id: string }>('uploads', 'POST', {
-          tripId,
-          name: file.name,
-          size: file.size,
-          mime,
-          ...sums,
-          aiConsent: consent,
-          ...metadata,
-        });
-        const row: Row = {
-          id: server._id,
-          tripId,
-          name: file.name,
-          size: file.size,
-          lastModified: file.lastModified,
-          mime,
-          ...sums,
-          offset: 0,
-          status: 'queued',
-          aiConsent: consent,
-          file,
-        };
-        await cache.uploads.put({ ...row, file: undefined } as LocalUpload);
-        rowsRef.current = [...rowsRef.current, row];
-        setRows(rowsRef.current);
-      }
-      notify('Files added to your upload queue.');
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'Unable to add files');
+          notify(`Checking ${file.name}…`);
+          const sums = await checksums(file);
+          const existing = rowsRef.current.find(
+            (r) => r.sha256 === sums.sha256 && r.size === file.size && !r.localOnly,
+          );
+          if (existing) {
+            if (['reselect', 'paused', 'failed'].includes(existing.status)) {
+              update(existing.id, { file, status: 'queued', error: undefined });
+              return 'resumed';
+            }
+            const skipped: Row = {
+              ...existing,
+              id: `local-${crypto.randomUUID()}`,
+              name: file.name,
+              lastModified: file.lastModified,
+              status: 'skipped',
+              localOnly: true,
+              offset: 0,
+              file: undefined,
+              error:
+                existing.status === 'complete'
+                  ? 'Duplicate already uploaded.'
+                  : 'Duplicate already in the upload queue.',
+            };
+            append(skipped);
+            persist(skipped);
+            return 'skipped';
+          }
+          let mime = file.type;
+          if (
+            ['cr2', 'cr3', 'nef', 'arw', 'dng', 'raf', 'orf', 'rw2'].includes(
+              file.name.split('.').pop()?.toLowerCase() || '',
+            )
+          )
+            mime = 'application/octet-stream';
+          if (!mime) {
+            const ext = file.name.split('.').pop()?.toLowerCase();
+            mime = ['heic', 'heif'].includes(ext || '')
+              ? 'image/heic'
+              : ['mov'].includes(ext || '')
+                ? 'video/quicktime'
+                : 'application/octet-stream';
+          }
+          let metadata: Record<string, unknown> = {};
+          try {
+            const exif = await exifr.parse(file);
+            if (exif) {
+              metadata = {
+                capturedAt: exif.DateTimeOriginal?.toISOString(),
+                width: exif.ExifImageWidth,
+                height: exif.ExifImageHeight,
+                ...(location ? { latitude: exif.latitude, longitude: exif.longitude } : {}),
+              };
+            }
+          } catch {
+            /* EXIF is optional; an unsupported decoder never blocks originals. */
+          }
+          const server = await api<{ _id: string }>('uploads', 'POST', {
+            tripId,
+            name: file.name,
+            size: file.size,
+            mime,
+            ...sums,
+            aiConsent: consent,
+            ...metadata,
+          });
+          const row: Row = {
+            id: server._id,
+            tripId,
+            name: file.name,
+            size: file.size,
+            lastModified: file.lastModified,
+            mime,
+            ...sums,
+            offset: 0,
+            status: 'queued',
+            aiConsent: consent,
+            file,
+          };
+          append(row);
+          persist(row);
+          return 'queued';
+        },
+        (file, error, duplicate) => {
+          const row: Row = {
+            id: `local-${crypto.randomUUID()}`,
+            tripId,
+            name: file.name,
+            size: file.size,
+            lastModified: file.lastModified,
+            mime: file.type || 'application/octet-stream',
+            sha256: '',
+            md5: '',
+            offset: 0,
+            status: duplicate ? 'skipped' : 'failed',
+            aiConsent: consent,
+            localOnly: true,
+            file: duplicate ? undefined : file,
+            error: duplicate
+              ? 'Exact duplicate already exists. Skipped.'
+              : error instanceof Error
+                ? error.message
+                : 'Unable to add file',
+          };
+          append(row);
+          persist(row);
+        },
+      );
+      notify(
+        `${summary.queued} queued · ${summary.resumed} resumed · ${summary.skipped} skipped · ${summary.failed} failed`,
+      );
     } finally {
       processing.current = false;
     }
@@ -159,7 +225,7 @@ export default function Uploads({
   async function cancel(row: Row) {
     active.current.get(row.id)?.abort();
     try {
-      await api(`uploads/${row.id}`, 'DELETE');
+      if (!row.localOnly) await api(`uploads/${row.id}`, 'DELETE');
       await cache.uploads.delete(row.id);
       rowsRef.current = rowsRef.current.filter((r) => r.id !== row.id);
       setRows(rowsRef.current);
@@ -167,8 +233,8 @@ export default function Uploads({
       notify((e as Error).message);
     }
   }
-  const total = rows.reduce((a, r) => a + r.size, 0),
-    done = rows.reduce((a, r) => a + r.offset, 0),
+  const total = rows.reduce((a, r) => a + (r.status === 'skipped' ? 0 : r.size), 0),
+    done = rows.reduce((a, r) => a + (r.status === 'skipped' ? 0 : r.offset), 0),
     speed = rows.reduce((a, r) => a + (r.status === 'uploading' ? r.speed || 0 : 0), 0);
   return (
     <>
@@ -190,7 +256,17 @@ export default function Uploads({
         <h3>Drop your memories here</h3>
         <p>Photos, videos & RAW originals · Up to 20 GB per file</p>
         <Button onClick={() => input.current?.click()}>Choose files</Button>
-        <input ref={input} type="file" multiple hidden onChange={(e) => void add(e.target.files)} />
+        <input
+          ref={input}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = Array.from(e.currentTarget.files || []);
+            e.currentTarget.value = '';
+            void add(files);
+          }}
+        />
         <label className="check-label">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />{' '}
           I have permission from the people pictured to enable face processing.
@@ -211,17 +287,18 @@ export default function Uploads({
               Upload queue <span className="badge">{rows.length}</span>
             </h3>
             <span>
-              {total ? Math.round((done / total) * 100) : 0}% · {bytes(done)} / {bytes(total)}
+              {total ? Math.round((done / total) * 100) : 100}% · {bytes(done)} / {bytes(total)}
             </span>
           </div>
-          <progress max={total || 1} value={done} />
+          <progress max={total || 1} value={total ? done : 1} />
           <p className="muted">
             {bytes(speed)}/s ·{' '}
             {speed
               ? `${Math.ceil((total - done) / speed / 60)} min remaining`
               : 'Ready when you are'}{' '}
             · {rows.filter((r) => r.status === 'complete').length} complete ·{' '}
-            {rows.filter((r) => r.status === 'failed').length} failed
+            {rows.filter((r) => r.status === 'failed').length} failed ·{' '}
+            {rows.filter((r) => r.status === 'skipped').length} skipped
           </p>
           {rows.map((row) => (
             <div className="upload-row" key={row.id}>
@@ -232,11 +309,27 @@ export default function Uploads({
                   {bytes(row.size)} · {row.status}{' '}
                   {row.status === 'reselect' && '— choose the same file to resume'}
                 </div>
-                <progress max={row.size} value={row.offset} />
-                {row.error && <div className="error-text">{row.error}</div>}
+                {row.status !== 'skipped' && <progress max={row.size} value={row.offset} />}
+                {row.error && (
+                  <div className={row.status === 'skipped' ? 'muted' : 'error-text'}>
+                    {row.error}
+                  </div>
+                )}
               </div>
               {row.status === 'complete' ? (
                 <CheckCircle2 className="green" />
+              ) : row.status === 'skipped' ? (
+                <>
+                  <SkipForward size={18} className="muted" />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Dismiss skipped file"
+                    onClick={() => void cancel(row)}
+                  >
+                    <X size={18} />
+                  </Button>
+                </>
               ) : (
                 <>
                   <Button
@@ -247,7 +340,9 @@ export default function Uploads({
                       row.status === 'uploading'
                         ? active.current.get(row.id)?.abort()
                         : row.file
-                          ? update(row.id, { status: 'queued', error: undefined })
+                          ? row.localOnly
+                            ? void add([row.file])
+                            : update(row.id, { status: 'queued', error: undefined })
                           : input.current?.click()
                     }
                   >

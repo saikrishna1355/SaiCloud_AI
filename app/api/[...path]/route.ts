@@ -650,7 +650,7 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
       if (b.size > Number(process.env.MAX_UPLOAD_SIZE_GB || 20) * 1024 ** 3)
         throw new HttpError(413, 'File exceeds configured limit');
       if (await c.media.findOne({ tripId: b.tripId, sha256: b.sha256 }))
-        throw new HttpError(409, 'Exact duplicate already exists');
+        throw new HttpError(409, 'Exact duplicate already exists', 'DUPLICATE_FILE');
       const trip = await c.trips.findOneAndUpdate(
         {
           _id: b.tripId,
@@ -1123,7 +1123,8 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
   } catch (e) {
     if (e && typeof e === 'object' && 'code' in e && e.code === 11000)
       return json({ error: 'An exact duplicate or active upload already exists.' }, 409);
-    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    if (e instanceof HttpError)
+      return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
     if (e instanceof z.ZodError || e instanceof SyntaxError)
       return json({ error: 'Invalid request' }, 400);
     if (e instanceof Error && e.message === 'CONFIGURATION_REQUIRED')
