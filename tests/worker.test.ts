@@ -66,7 +66,7 @@ test('upstream exceptions are distinct from invalid transfer tokens', async () =
       env,
     );
     assert.equal(result.status, 502);
-    assert.equal(result.headers.get('X-SaiCloud-Error'), 'TRANSFER_UPSTREAM_FAILED');
+    assert.equal(result.headers.get('X-SaiCloud-Error'), 'GATEWAY_AUTH_FETCH_FAILED_REQUEST_ERROR');
     assert(!(await result.text()).includes('private upstream detail'));
   } finally {
     globalThis.fetch = original;
@@ -234,7 +234,7 @@ test('gateway streams private Range responses without exposing owner credentials
     globalThis.fetch = original;
   }
 });
-test('gateway preserves resumable 308 acknowledgements and rejects unaligned chunks', async () => {
+test('gateway converts provider 308 to browser-safe 202 and rejects unaligned chunks', async () => {
   const original = globalThis.fetch;
   let calls = 0;
   globalThis.fetch = async () => {
@@ -259,7 +259,7 @@ test('gateway preserves resumable 308 acknowledgements and rejects unaligned chu
       }),
       env,
     );
-    assert.equal(r.status, 308);
+    assert.equal(r.status, 202);
     assert.equal(r.headers.get('range'), 'bytes=0-262143');
     calls = 0;
     const upload = await transferToken(
@@ -275,6 +275,38 @@ test('gateway preserves resumable 308 acknowledgements and rejects unaligned chu
       env,
     );
     assert.equal(bad.status, 400);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+test('gateway rejects authorization redirects without forwarding credentials', async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (_url, init) => {
+    calls++;
+    assert.equal(init?.redirect, 'manual');
+    return new Response(null, {
+      status: 307,
+      headers: { Location: 'https://untrusted.example/?private=token' },
+    });
+  };
+  try {
+    const token = await transferToken(
+      { sub: 'u', tripId: 't', fileId: 'f', operation: 'status' },
+      secret,
+    );
+    const result = await worker.fetch(
+      new Request('https://upload.test/status', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+    );
+    assert.equal(result.status, 502);
+    assert.equal(result.headers.get('X-SaiCloud-Error'), 'GATEWAY_AUTH_REDIRECT');
+    assert.equal(result.headers.get('location'), null);
+    assert(!(await result.text()).includes('private=token'));
+    assert.equal(calls, 1);
   } finally {
     globalThis.fetch = original;
   }

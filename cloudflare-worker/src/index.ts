@@ -41,6 +41,7 @@ const gateway = {
       headers.set('Access-Control-Max-Age', '600');
       return new Response(null, { status: 204, headers });
     }
+    let stage = 'TRANSFER_REQUEST';
     try {
       const url = new URL(req.url);
       if (!['/upload', '/status', '/media'].includes(url.pathname))
@@ -76,6 +77,7 @@ const gateway = {
           'TRANSFER_TOKEN_INVALID',
         );
       }
+      stage = 'TRANSFER_RATE_LIMIT';
       if (!env.RATE_LIMITER) return response('Rate limiter unavailable', 503);
       if (!(await env.RATE_LIMITER.limit({ key: claims.sub })).success)
         return response('Rate limit exceeded', 429);
@@ -91,6 +93,7 @@ const gateway = {
         (!expected && req.method !== 'GET')
       )
         return response('Method denied', 405);
+      stage = 'GATEWAY_AUTH_FETCH';
       const auth = await fetch(`${env.APP_URL}/api/gateway`, {
         method: 'POST',
         headers: {
@@ -98,9 +101,21 @@ const gateway = {
           'content-type': 'application/json',
         },
         body: JSON.stringify({ token }),
-        redirect: 'error',
+        redirect: 'manual',
       });
-      if (!auth.ok) return response('Transfer authorization denied', auth.status);
+      if (auth.status >= 300 && auth.status < 400) {
+        await auth.body?.cancel();
+        return response(
+          'The Vercel authorization endpoint redirected. Configure APP_URL with its final HTTPS origin.',
+          502,
+          'GATEWAY_AUTH_REDIRECT',
+        );
+      }
+      if (!auth.ok) {
+        await auth.body?.cancel();
+        return response('Transfer authorization denied', auth.status, 'GATEWAY_AUTH_REJECTED');
+      }
+      stage = 'GATEWAY_AUTH_RESPONSE';
       const target = (await auth.json()) as {
         upstream: string;
         size?: number;
@@ -215,17 +230,21 @@ const gateway = {
           forward.set('Range', range);
         }
       }
+      stage = 'GOOGLE_TRANSFER_FETCH';
       const result = await fetch(upstream, {
         method: expected ? 'PUT' : 'GET',
         headers: forward,
         body: stream,
         redirect: 'manual',
       });
+      stage = 'GOOGLE_TRANSFER_RESPONSE';
       if (expected) {
         if (result.status === 308) {
           headers.set('Range', result.headers.get('range') || '');
           await result.body?.cancel();
-          return new Response(null, { status: 308, headers });
+          // Browser fetch hides redirect responses in manual mode. Keep Drive's
+          // confirmed offset, but expose an ordinary non-redirect acknowledgement.
+          return new Response(null, { status: 202, headers });
         }
         if ([200, 201].includes(result.status)) {
           await result.body?.cancel();
@@ -252,11 +271,21 @@ const gateway = {
         `${url.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(name)}`,
       );
       return new Response(result.body, { status: result.status, headers });
-    } catch {
+    } catch (error) {
+      const kind =
+        error instanceof TypeError
+          ? 'TYPE_ERROR'
+          : error instanceof SyntaxError
+            ? 'INVALID_JSON'
+            : 'REQUEST_ERROR';
       return response(
-        'The transfer gateway could not complete the upstream request. Try again.',
+        stage === 'GATEWAY_AUTH_FETCH'
+          ? 'The Worker could not reach the Vercel authorization endpoint.'
+          : stage === 'GATEWAY_AUTH_RESPONSE'
+            ? 'The Vercel authorization endpoint returned an invalid response.'
+            : 'The transfer gateway could not complete the upstream request. Try again.',
         502,
-        'TRANSFER_UPSTREAM_FAILED',
+        `${stage}_FAILED_${kind}`,
       );
     }
   },

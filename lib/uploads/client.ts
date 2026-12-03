@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { createSHA256, createMD5 } from 'hash-wasm';
+import { acknowledgedOffset } from './protocol';
 export interface LocalUpload {
   id: string;
   tripId: string;
@@ -74,13 +75,10 @@ export async function sendFile(
       method: 'POST',
       headers: { Authorization: `Bearer ${access.statusToken}` },
       signal,
-      redirect: 'manual',
+      redirect: 'error',
     });
-    if (r.status === 200) return file.size;
     if (r.status === 410) throw Error('Session expired. Cancel this upload and start it again.');
-    if (r.status !== 308) throw Error('Unable to query confirmed upload offset');
-    const range = r.headers.get('range');
-    return range ? Number(/^bytes=0-(\d+)$/.exec(range)?.[1] ?? -1) + 1 : 0;
+    return acknowledgedOffset(r, file.size);
   }
   offset = await status();
   let retries = 0;
@@ -98,12 +96,11 @@ export async function sendFile(
         },
         body: file.slice(offset, end),
         signal,
-        redirect: 'manual',
+        redirect: 'error',
       });
       if (r.status === 200) offset = file.size;
-      else if (r.status === 308) {
-        const confirmed = r.headers.get('range');
-        const next = confirmed ? Number(/^bytes=0-(\d+)$/.exec(confirmed)?.[1] ?? -1) + 1 : 0;
+      else if (r.status === 202) {
+        const next = acknowledgedOffset(r, file.size);
         if (next <= offset || next > end) throw Error('Invalid confirmed offset');
         offset = next;
       } else throw Error(`Transfer failed (${r.status})`);

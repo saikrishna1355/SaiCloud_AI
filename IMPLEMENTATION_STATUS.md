@@ -2,7 +2,7 @@
 
 ## Delivery state
 
-Implemented application and deployment configuration in `D:\Sai\drive`. **Not deployed or verified against live Google Drive, Google OAuth, Atlas or Cloudflare.** No credentials were supplied. Production acceptance is therefore not complete, and the full requested feature set is not finished. There are no fabricated integration results, demo users or sample media.
+Implemented application and deployment configuration in `D:\Sai\drive`. Initial delivery had no provider credentials; the user subsequently deployed the app and signed in, and the Worker is now deployed. Live Drive refresh/quota/folder access and a tiny gateway upload with size/MD5 verification have passed as recorded below. Full production acceptance, browser UI and large-file tests remain incomplete. There are no fabricated integration results or demo users.
 
 ## Implemented
 
@@ -55,6 +55,13 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - Semantic CLIP search, OCR, perceptual duplicates, quality/blurry scoring, object tags, maps, smart highlights and memories are future features only.
 
 ## Final verification
+
+### Live upstream and browser acknowledgement repair
+
+- Reproduced the 502 with a data-free status probe before any Google file access. The authorization fetch used `redirect: error`, which is not enabled for the configured Cloudflare compatibility date. Switched to manual redirect handling with explicit rejection of 3xx responses, preventing credential forwarding while remaining runtime-compatible.
+- A status-only check of an existing owner upload then reached Google Drive successfully. Changed the browser-facing resumable acknowledgement from Drive's redirect status 308 to 202 with the same confirmed Range header, because browser manual fetch hides redirect responses. The updated browser rejects redirects and accepts the non-redirect protocol.
+- Live generated PNG test: status 202, upload 200, Google Drive size and MD5 verified for all 68 bytes. The test file was moved to Drive Trash; temporary upload metadata and reserved bytes were released. Existing user uploads were not changed. This proves a tiny gateway transfer, not browser UI or multi-GB reliability.
+- Ten targeted Worker/protocol tests, TypeScript, lint and the frontend production build passed. Worker deployed; the matching frontend must be rebuilt/deployed from the updated commit and hard-refreshed before retrying uploads.
 
 ### Transfer signing-key repair
 
