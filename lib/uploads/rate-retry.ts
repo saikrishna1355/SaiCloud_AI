@@ -38,6 +38,8 @@ export async function rateLimitedFetch(
       window.dispatchEvent(
         new CustomEvent('saicloud:rate-wait', { detail: { until: Date.now() + delay } }),
       );
+    else if (typeof self !== 'undefined' && 'postMessage' in self)
+      self.postMessage({ type: 'rate-wait', until: Date.now() + delay });
     await response.body?.cancel();
     await wait(delay, init.signal);
   }

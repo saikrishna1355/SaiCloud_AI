@@ -25,12 +25,15 @@ export async function admitBatch<T>(
   files: Iterable<T>,
   admit: (file: T) => Promise<Admission>,
   rejected: (file: T, error: unknown, duplicate: boolean) => void,
+  signal?: AbortSignal,
 ) {
   const summary = { queued: 0, resumed: 0, skipped: 0, failed: 0 };
   for (const file of files) {
+    signal?.throwIfAborted();
     try {
       summary[await admit(file)]++;
     } catch (error) {
+      if (signal?.aborted) throw error;
       const duplicate = isDuplicateUpload(error);
       summary[duplicate ? 'skipped' : 'failed']++;
       rejected(file, error, duplicate);

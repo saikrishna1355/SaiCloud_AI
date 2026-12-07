@@ -1897,3 +1897,26 @@ progress::-moz-progress-bar {
   flex-wrap: wrap;
   margin-top: 16px;
 }
+.background-upload-notice,
+.upload-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 18px;
+  z-index: 80;
+  max-width: min(440px, calc(100vw - 40px));
+  padding: 12px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.background-upload-notice {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  font-size: 13px;
+}
+.upload-toast {
+  bottom: 90px;
+}

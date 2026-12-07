@@ -183,3 +183,11 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - User-approved sample inspection found H.264 video with AAC audio, an available Google poster, and matching stored SHA-256. Local diagnostic video was removed. Stored metadata showed no repeated exact-video hashes. The reported duplicate pair is not yet identified; exact renamed-video rejection is covered by integration tests.
 - Live duplicate admission POST was not performed because approval review rejected its potential to create a session. Existing production uploads were not modified.
 - Validation: 60 full-suite tests plus the new frame-capture lifecycle test, TypeScript, lint and production build. Browser codec behavior still requires live verification.
+
+## Persistent background upload queue
+
+- Moved hashing and transfers into a shared dedicated worker. Worker hashing avoids the per-slice UI timer that becomes throttled in hidden tabs; all trip queues share three transfer slots.
+- The upload engine now lives in the persistent root layout and portals its controls into the current Upload page. Switching signed-in pages keeps File references and active transfers alive. A global queue link and leave-page warning expose ongoing work.
+- Network-interrupted transfers wait for reconnect/visibility recovery. Expired transfer tokens renew before safe retries. Signing out cancels admission and transfers, removes File references and stops the worker. Thumbnails no longer block transfer slots.
+- Desktop minimized windows remain subject to browser/OS scheduling. Mobile OS suspension cannot be bypassed by a website; resuming an intact tab retries existing transfers, while a killed/reloaded tab still requires file reselection. Closing the browser is not supported for continuing transfers.
+- Validation: 66 tests including multi-slice worker hashing, worker reuse, cancellation, cross-trip concurrency, expired-token recovery and logout admission cancellation; TypeScript, lint and production build. Physical desktop/mobile minimize behavior still needs live-device verification.

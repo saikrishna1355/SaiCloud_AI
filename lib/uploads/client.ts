@@ -38,7 +38,7 @@ export async function api<T = Record<string, unknown>>(
   if (!r.ok) throw new ApiError(data.error || 'Request failed', r.status, data.code);
   return data;
 }
-export async function checksums(file: File, onProgress?: (p: number) => void) {
+export async function checksums(file: File, onProgress?: (p: number) => void, yieldToUI = true) {
   const sha = await createSHA256(),
     md5 = await createMD5();
   sha.init();
@@ -48,7 +48,7 @@ export async function checksums(file: File, onProgress?: (p: number) => void) {
     sha.update(bytes);
     md5.update(bytes);
     onProgress?.(Math.min(1, (offset + bytes.length) / file.size));
-    await new Promise((r) => setTimeout(r, 0));
+    if (yieldToUI) await new Promise((r) => setTimeout(r, 0));
   }
   return { sha256: sha.digest('hex'), md5: md5.digest('hex') };
 }
@@ -64,12 +64,12 @@ export async function sendFile(
   signal: AbortSignal,
   onProgress: (offset: number) => void,
 ) {
-  let access = await api<UploadAccess>(`uploads/${record.id}/access`, 'POST', {}),
+  let access = await api<UploadAccess>(`uploads/${record.id}/access`, 'POST', {}, signal),
     lastAccess = Date.now();
   let offset = 0;
   async function refresh() {
     if (Date.now() - lastAccess > 180000) {
-      access = await api<UploadAccess>(`uploads/${record.id}/access`, 'POST', {});
+      access = await api<UploadAccess>(`uploads/${record.id}/access`, 'POST', {}, signal);
       lastAccess = Date.now();
     }
   }
@@ -95,10 +95,27 @@ export async function sendFile(
           'Authorization',
           `Bearer ${kind === 'status' ? access.statusToken : access.token}`,
         );
-        return fetch(kind === 'status' ? access.statusUrl : access.uploadUrl, {
+        let response = await fetch(kind === 'status' ? access.statusUrl : access.uploadUrl, {
           ...options,
           headers,
         });
+        if (
+          response.status === 403 &&
+          response.headers.get('X-SaiCloud-Error') === 'TRANSFER_TOKEN_EXPIRED'
+        ) {
+          await response.body?.cancel();
+          access = await api<UploadAccess>(`uploads/${record.id}/access`, 'POST', {}, signal);
+          lastAccess = Date.now();
+          headers.set(
+            'Authorization',
+            `Bearer ${kind === 'status' ? access.statusToken : access.token}`,
+          );
+          response = await fetch(kind === 'status' ? access.statusUrl : access.uploadUrl, {
+            ...options,
+            headers,
+          });
+        }
+        return response;
       },
     );
   }
@@ -137,6 +154,6 @@ export async function sendFile(
     }
   }
   await api(`uploads/${record.id}/complete`, 'POST', {}, signal);
-  window.dispatchEvent(new Event('saicloud:media-added'));
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('saicloud:media-added'));
   await cache.uploads.update(record.id, { offset: file.size, status: 'complete' });
 }
