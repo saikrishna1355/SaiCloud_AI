@@ -22,7 +22,13 @@ import {
   safeSession,
 } from '@/lib/storage/drive';
 import { uploadSchema, allowedFile, validSignature } from '@/lib/uploads/validation';
-import { MODEL_VERSION, nearest } from '@/lib/ai/matching';
+import {
+  MODEL_VERSION,
+  nearest,
+  unitEmbedding,
+  updateFaceReference,
+  mergeFaceReferences,
+} from '@/lib/ai/matching';
 import { boundedBody } from '@/lib/security/body';
 import { acquireJob, enqueueConsentedPhotos } from '@/services/processing';
 import { uploadConsent } from '@/lib/ai/consent';
@@ -460,7 +466,7 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
               );
               await c.people.updateOne(
                 { _id: target._id, tripId },
-                { $inc: { count: source.count } },
+                { $inc: { count: source.count }, $set: mergeFaceReferences(target, source) },
                 { session },
               );
               await c.people.deleteOne({ _id: personId, tripId }, { session });
@@ -478,13 +484,14 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
                 );
               } else {
                 const copied = new Uint8Array(faces[0].embedding.value());
-                const centroid = Array.from(new Float32Array(copied.buffer));
+                const centroid = unitEmbedding(Array.from(new Float32Array(copied.buffer)));
                 const newPerson = {
                   _id: id(),
                   tripId,
                   name: 'Unnamed person',
                   count: faces.length,
                   centroid,
+                  centroidSamples: 1,
                   sampleMediaId: faces[0].mediaId,
                   createdAt: new Date(),
                 };
@@ -506,7 +513,8 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
                     $set: {
                       count: remaining,
                       sampleMediaId: first!.mediaId,
-                      centroid: Array.from(new Float32Array(copied.buffer)),
+                      centroid: unitEmbedding(Array.from(new Float32Array(copied.buffer))),
+                      centroidSamples: 1,
                     },
                   },
                   { session },
@@ -1065,7 +1073,8 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
                 _id: personId,
                 tripId: job.tripId,
                 name: 'Unnamed person',
-                centroid: face.embedding,
+                centroid: unitEmbedding(face.embedding),
+                centroidSamples: 1,
                 count: 1,
                 sampleMediaId: job.mediaId,
                 createdAt: new Date(),
@@ -1073,7 +1082,15 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
               people.push(person);
               await c.people.insertOne(person, { session });
             } else {
-              await c.people.updateOne({ _id: personId }, { $inc: { count: 1 } }, { session });
+              const person = people.find((candidate) => candidate._id === personId)!;
+              const reference = updateFaceReference(person, face.embedding);
+              await c.people.updateOne(
+                { _id: personId, tripId: job.tripId },
+                { $inc: { count: 1 }, $set: reference },
+                { session },
+              );
+              Object.assign(person, reference);
+              person.count++;
             }
             await c.faces.insertOne(
               {

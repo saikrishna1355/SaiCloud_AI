@@ -162,3 +162,9 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - API admission, access, completion, thumbnails and transfer status/chunks retry explicit 429 responses using Retry-After with bounded attempts and abortable waits. Tokens refresh before retried transfer requests. Network/500 writes are not blindly replayed.
 - Vercel 429 responses expose retry timing and log scope/path without secrets. Cloudflare exposes and forwards Retry-After and logs native throttles. Upload UI shows an automatic-resume waiting status.
 - Validation: 52 tests including a simulated 100-file batch, bounded retries, cancellation, Worker CORS/retry header propagation; TypeScript, lint and production build.
+
+## Adaptive face references
+
+- Confirmed grouping incremented counts without updating its first-photo reference. Accepted matches now update a running mean of normalized embeddings, tracked independently of historical photo counts. Matching uses the current mean within the same job as well as future jobs.
+- Manual group merges combine learned references; split/remove corrections reset the affected reference sample tracking. Existing separate groups are not automatically merged, and the configured threshold is unchanged.
+- Validation: 56 tests including synthetic gradual-angle variation, normalization, legacy references and merge weighting; TypeScript, lint and production build. These regression vectors do not establish real-world recognition accuracy.

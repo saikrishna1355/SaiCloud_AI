@@ -110,6 +110,7 @@ export interface Person {
   name: string;
   createdAt: Date;
   centroid: number[];
+  centroidSamples?: number;
   count: number;
   sampleMediaId: string;
 }
