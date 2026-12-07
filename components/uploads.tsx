@@ -9,6 +9,7 @@ import { admitBatch, type Admission } from '@/lib/uploads/batch';
 import { uploadMime } from '@/lib/uploads/metadata';
 import { recoverUploadQueue, finishedUploadIds } from '@/lib/uploads/queue';
 import { rateLimitedFetch } from '@/lib/uploads/rate-retry';
+import { videoThumbnail } from '@/lib/uploads/video-thumbnail';
 type Row = LocalUpload & { file?: File; error?: string; speed?: number };
 export default function Uploads({
   tripId,
@@ -389,6 +390,23 @@ export default function Uploads({
   );
 }
 async function thumbnail(file: File, mediaId: string) {
+  if (uploadMime(file.name, file.type).startsWith('video/')) {
+    try {
+      const frame = await videoThumbnail(file);
+      await rateLimitedFetch(`/api/media/${mediaId}/thumbnail`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'image/jpeg',
+          'x-image-width': String(frame.width),
+          'x-image-height': String(frame.height),
+        },
+        body: frame.blob,
+      });
+    } catch {
+      /* Drive's private generated poster is the fallback for unsupported codecs. */
+    }
+    return;
+  }
   if (!uploadMime(file.name, file.type).startsWith('image/') || file.size > 64 * 1024 ** 2) return;
   try {
     const bitmap = await createImageBitmap(file);

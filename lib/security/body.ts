@@ -1,5 +1,5 @@
 import { HttpError } from './errors';
-export async function boundedBody(req: Request, max: number) {
+export async function boundedBody(req: Pick<Request, 'headers' | 'body'>, max: number) {
   if (Number(req.headers.get('content-length')) > max)
     throw new HttpError(413, 'Request too large');
   if (!req.body) return new Uint8Array();

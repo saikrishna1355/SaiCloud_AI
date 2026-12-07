@@ -344,14 +344,24 @@ function Viewer({
   const pointer = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
     setZoom(1);
+    setError('');
     setPan({ x: 0, y: 0 });
     setSrc('');
+    let live = true;
     void api<{ url: string }>(`media/${item._id}/access`)
-      .then((r) => setSrc(r.url))
-      .catch((e) => setError(e.message));
+      .then((r) => {
+        if (live) setSrc(r.url);
+      })
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
   }, [item._id]);
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest?.('video')) return;
       if (e.key === 'Escape') close();
       if (e.key === 'ArrowLeft') previous();
       if (e.key === 'ArrowRight') next();
@@ -405,10 +415,12 @@ function Viewer({
         <div
           className="viewer-stage"
           onPointerDown={(e) => {
+            if (!item.mime.startsWith('image/')) return;
             pointer.current = { x: e.clientX, y: e.clientY };
             e.currentTarget.setPointerCapture(e.pointerId);
           }}
           onPointerMove={(e) => {
+            if (!item.mime.startsWith('image/')) return;
             if (zoom > 1 && pointer.current) {
               setPan((p) => ({
                 x: p.x + e.clientX - pointer.current!.x,
@@ -418,6 +430,7 @@ function Viewer({
             }
           }}
           onPointerUp={(e) => {
+            if (!item.mime.startsWith('image/')) return;
             if (zoom === 1 && pointer.current) {
               const diff = e.clientX - pointer.current.x;
               if (diff > 60) previous();
@@ -427,10 +440,28 @@ function Viewer({
           }}
         >
           {error ? (
-            <p>{error}</p>
+            <div>
+              <p>{error}</p>
+              {src && (
+                <a className="button outline" href={`${src}&download=1`}>
+                  Download original
+                </a>
+              )}
+            </div>
           ) : src ? (
             item.mime.startsWith('video/') ? (
-              <video src={src} controls playsInline />
+              <video
+                key={item._id}
+                src={src}
+                controls
+                playsInline
+                preload="metadata"
+                onError={() =>
+                  setError(
+                    'This video could not be played. Its MOV/video codec may be unsupported by this browser. Download the original to play it in a compatible player.',
+                  )
+                }
+              />
             ) : item.mime.startsWith('image/') ? (
               <img
                 draggable={false}

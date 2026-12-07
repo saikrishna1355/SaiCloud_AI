@@ -20,7 +20,10 @@ export function uploadMime(name: string, type: string) {
     !mime ||
     mime === 'application/octet-stream' ||
     mime === 'image/jpg' ||
-    mime === 'image/pjpeg'
+    mime === 'image/pjpeg' ||
+    mime === 'video/x-m4v' ||
+    mime === 'video/x-quicktime' ||
+    mime === 'application/quicktime'
   )
     return types[extension] || mime || 'application/octet-stream';
   return mime;

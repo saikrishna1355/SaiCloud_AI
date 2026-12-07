@@ -37,6 +37,7 @@ import { peopleWithAvatars } from '@/services/people';
 import { previewSigner } from '@/lib/security/preview';
 import { RateLimitError } from '@/lib/security/errors';
 import { mergePeople } from '@/services/merge-people';
+import { videoPoster } from '@/lib/storage/poster';
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
@@ -634,9 +635,11 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
             ...m,
             favourite: favs.some((f) => f.mediaId === m._id),
             previewUrl:
-              !m.deletedAt && (m.thumbnailId || m.mime.startsWith('image/'))
-                ? await sign(m)
-                : undefined,
+              !m.deletedAt && m.mime.startsWith('video/') && !m.thumbnailId
+                ? `/api/media/${m._id}/poster`
+                : !m.deletedAt && (m.thumbnailId || m.mime.startsWith('image/'))
+                  ? await sign(m)
+                  : undefined,
           })),
         ),
         cursor:
@@ -651,6 +654,18 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
       const media = await c.media.findOne({ _id: uuid.parse(path[1]) });
       if (!media) throw new HttpError(404, 'Media not found');
       await member(user._id, media.tripId);
+      if (path[2] === 'poster' && method === 'GET') {
+        if (media.deletedAt || !media.mime.startsWith('video/'))
+          throw new HttpError(404, 'Video not found');
+        const poster = await videoPoster(media.driveId);
+        return new Response(new Uint8Array(poster.bytes).buffer, {
+          headers: {
+            'Content-Type': poster.mime,
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
       if (path[2] === 'thumbnail' && method === 'POST') {
         if (media.uploaderId !== user._id || media.deletedAt)
           throw new HttpError(403, 'Access denied');

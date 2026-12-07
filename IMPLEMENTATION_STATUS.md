@@ -175,3 +175,11 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - Added an atomic multi-group merge with trip isolation, reference combining and actual face recounts. Missing/cross-trip groups abort the whole operation. The older album correction flow now navigates to the surviving album after merge.
 - Existing production identities are not inferred or merged from screenshots. Publishing still requires working GitHub authentication.
 - Validation: 57 tests including atomic merge rollback, source deduplication, photo association preservation and cross-trip rejection; TypeScript, lint and production build.
+
+## Video thumbnails and playback
+
+- Confirmed video uploads skipped thumbnail generation. New supported videos generate a bounded JPEG frame in the browser. Older videos without uploaded posters use an authenticated, bounded proxy for Google's generated thumbnail. Only validated Googleusercontent HTTPS sources are fetched without redirects; credentials stay server-side.
+- Video controls no longer receive photo pointer capture/swipe/keyboard handling. Viewer state clears between files, ignores stale access responses, and presents download fallback on decode/load failure. MOV/M4V MIME aliases normalize before upload.
+- User-approved sample inspection found H.264 video with AAC audio, an available Google poster, and matching stored SHA-256. Local diagnostic video was removed. Stored metadata showed no repeated exact-video hashes. The reported duplicate pair is not yet identified; exact renamed-video rejection is covered by integration tests.
+- Live duplicate admission POST was not performed because approval review rejected its potential to create a session. Existing production uploads were not modified.
+- Validation: 60 full-suite tests plus the new frame-capture lifecycle test, TypeScript, lint and production build. Browser codec behavior still requires live verification.
