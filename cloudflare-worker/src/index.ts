@@ -20,7 +20,7 @@ const gateway = {
         'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN,
         Vary: 'Origin',
         'Access-Control-Expose-Headers':
-          'Range, Content-Range, Content-Length, Content-Disposition, X-SaiCloud-Error',
+          'Range, Content-Range, Content-Length, Content-Disposition, X-SaiCloud-Error, Retry-After',
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
@@ -79,8 +79,11 @@ const gateway = {
       }
       stage = 'TRANSFER_RATE_LIMIT';
       if (!env.RATE_LIMITER) return response('Rate limiter unavailable', 503);
-      if (!(await env.RATE_LIMITER.limit({ key: claims.sub })).success)
+      if (!(await env.RATE_LIMITER.limit({ key: claims.sub })).success) {
+        console.warn('Transfer rate limit exceeded', { stage, path: url.pathname });
+        headers.set('Retry-After', '60');
         return response('Rate limit exceeded', 429);
+      }
       const expected =
         url.pathname === '/upload' ? 'upload' : url.pathname === '/status' ? 'status' : null;
       if (
@@ -112,6 +115,8 @@ const gateway = {
         );
       }
       if (!auth.ok) {
+        if (auth.status === 429)
+          headers.set('Retry-After', auth.headers.get('Retry-After') || '60');
         await auth.body?.cancel();
         return response('Transfer authorization denied', auth.status, 'GATEWAY_AUTH_REJECTED');
       }

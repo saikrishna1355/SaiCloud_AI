@@ -183,3 +183,5 @@ The model assets are same-origin and cached by HTTP. WebGPU/WASM switching, brow
 See [security model](docs/SECURITY.md) and [model licenses and limitations](docs/MODELS.md). Model outputs from authorised browsers are untrusted, face matching is approximate, and a group must have participants' permission. Semantic search, OCR, perceptual duplicates, quality scoring, maps and memories are future extension points only.
 
 For legacy Contributors whose grouping remained disabled from the old invitation default, run `npx tsx scripts/repair-grouping-defaults.ts` once with the target database environment. It reports counts, queues existing photos, and preserves recorded Settings opt-outs and trips with biometric deletion audits. It is safe to repeat; browser scanning still requires an open supported app tab.
+
+Uploads accept up to 100 selected files per batch. When request limits are reached, the queue displays a waiting status and automatically retries after Retry-After; keep the tab open. Vercel logs label these events API rate limit exceeded, and Cloudflare logs label native throttles Transfer rate limit exceeded. Existing limits remain enforced.

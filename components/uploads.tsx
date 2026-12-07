@@ -8,6 +8,7 @@ import exifr from 'exifr';
 import { admitBatch, type Admission } from '@/lib/uploads/batch';
 import { uploadMime } from '@/lib/uploads/metadata';
 import { recoverUploadQueue, finishedUploadIds } from '@/lib/uploads/queue';
+import { rateLimitedFetch } from '@/lib/uploads/rate-retry';
 type Row = LocalUpload & { file?: File; error?: string; speed?: number };
 export default function Uploads({
   tripId,
@@ -17,6 +18,20 @@ export default function Uploads({
   notify: (s: string) => void;
 }) {
   const [rows, setRows] = useState<Row[]>([]);
+  const [retryAt, setRetryAt] = useState(0);
+  useEffect(() => {
+    const waiting = (event: Event) =>
+      setRetryAt((previous) =>
+        Math.max(previous, (event as CustomEvent<{ until: number }>).detail.until),
+      );
+    window.addEventListener('saicloud:rate-wait', waiting);
+    return () => window.removeEventListener('saicloud:rate-wait', waiting);
+  }, []);
+  useEffect(() => {
+    if (!retryAt) return;
+    const timer = setTimeout(() => setRetryAt(0), Math.max(0, retryAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [retryAt]);
   const consent = true;
   const rowsRef = useRef<Row[]>([]),
     active = useRef(new Map<string, AbortController>()),
@@ -76,6 +91,10 @@ export default function Uploads({
   }, [tripId]);
   async function add(files: FileList | File[] | null) {
     if (!files || processing.current) return;
+    if (files.length > 100) {
+      notify('Choose up to 100 files per batch.');
+      return;
+    }
     processing.current = true;
     try {
       const summary = await admitBatch(
@@ -264,7 +283,7 @@ export default function Uploads({
           <UploadCloud size={30} />
         </div>
         <h3>Drop your memories here</h3>
-        <p>Photos, videos & RAW originals · Up to 20 GB per file</p>
+        <p>Photos, videos & RAW originals · Up to 100 files per batch · Up to 20 GB per file</p>
         <Button onClick={() => input.current?.click()}>Choose files</Button>
         <input
           ref={input}
@@ -280,6 +299,12 @@ export default function Uploads({
       </div>
       {rows.length > 0 && (
         <section className="panel">
+          {retryAt > 0 && (
+            <p role="status">
+              Server request limit reached. Your queue is waiting and will resume automatically.
+              Keep this tab open.
+            </p>
+          )}
           <div className="section-heading">
             <h3>
               Upload queue <span className="badge">{rows.length}</span>
@@ -377,7 +402,7 @@ async function thumbnail(file: File, mediaId: string) {
     bitmap.close();
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.75));
     if (blob && blob.size <= 400000)
-      await fetch(`/api/media/${mediaId}/thumbnail`, {
+      await rateLimitedFetch(`/api/media/${mediaId}/thumbnail`, {
         method: 'POST',
         headers: {
           'content-type': 'image/jpeg',

@@ -29,6 +29,7 @@ import { uploadConsent } from '@/lib/ai/consent';
 import { INVITE_COOKIE, invitationFromToken, acceptInvitation } from '@/services/invitations';
 import { peopleWithAvatars } from '@/services/people';
 import { previewSigner } from '@/lib/security/preview';
+import { RateLimitError } from '@/lib/security/errors';
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
@@ -1217,6 +1218,16 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
     }
     throw new HttpError(404, 'Endpoint not found');
   } catch (e) {
+    if (e instanceof RateLimitError) {
+      console.warn('API rate limit exceeded', {
+        scope: e.scope,
+        path: new URL(req.url).pathname,
+        retryAfter: e.retryAfter,
+      });
+      const response = json({ error: e.message, code: e.code, retryAfter: e.retryAfter }, 429);
+      response.headers.set('Retry-After', String(e.retryAfter));
+      return response;
+    }
     if (e && typeof e === 'object' && 'code' in e && e.code === 11000)
       return json({ error: 'An exact duplicate or active upload already exists.' }, 409);
     if (e instanceof HttpError)

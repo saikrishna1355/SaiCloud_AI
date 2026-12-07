@@ -155,3 +155,10 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - Gallery and People responses now include request-scoped five-minute signed preview URLs, deduplicated for shared avatar photos. Gateway still validates current membership and media access; lists remain private/no-store. Failed/expired URLs retain an access refresh path.
 - Removed redundant JWT user lookups when session version is already present; currentUser still checks disabled/revoked sessions on every request. People reads no longer fetch optional Drive dimensions.
 - Validation: 49 tests including URL scope/expiry, TypeScript, lint and production build.
+
+## Large-batch throttle recovery
+
+- Upload selection is capped at 100 files per batch. Existing API/mutation/Worker limits are unchanged; batches wait for rate windows instead of failing immediately.
+- API admission, access, completion, thumbnails and transfer status/chunks retry explicit 429 responses using Retry-After with bounded attempts and abortable waits. Tokens refresh before retried transfer requests. Network/500 writes are not blindly replayed.
+- Vercel 429 responses expose retry timing and log scope/path without secrets. Cloudflare exposes and forwards Retry-After and logs native throttles. Upload UI shows an automatic-resume waiting status.
+- Validation: 52 tests including a simulated 100-file batch, bounded retries, cancellation, Worker CORS/retry header propagation; TypeScript, lint and production build.

@@ -148,15 +148,18 @@ test('gateway rejects a forged upstream host and enforces its native limiter', a
     );
     const req = new Request(`https://upload.test/media?token=${token}`);
     assert.equal((await worker.fetch(req, env)).status, 502);
-    assert.equal(
-      (
-        await worker.fetch(req, {
-          ...env,
-          RATE_LIMITER: { limit: async () => ({ success: false }) },
-        })
-      ).status,
-      429,
-    );
+    const limited = await worker.fetch(req, {
+      ...env,
+      RATE_LIMITER: { limit: async () => ({ success: false }) },
+    });
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get('Retry-After'), '60');
+    assert(limited.headers.get('Access-Control-Expose-Headers')?.includes('Retry-After'));
+    globalThis.fetch = async () =>
+      new Response('', { status: 429, headers: { 'Retry-After': '17' } });
+    const upstreamLimited = await worker.fetch(req, env);
+    assert.equal(upstreamLimited.status, 429);
+    assert.equal(upstreamLimited.headers.get('Retry-After'), '17');
   } finally {
     globalThis.fetch = original;
   }

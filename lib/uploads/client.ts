@@ -2,6 +2,7 @@ import Dexie, { type EntityTable } from 'dexie';
 import { createSHA256, createMD5 } from 'hash-wasm';
 import { acknowledgedOffset } from './protocol';
 import { ApiError } from './batch';
+import { rateLimitedFetch } from './rate-retry';
 export interface LocalUpload {
   id: string;
   tripId: string;
@@ -27,7 +28,7 @@ export async function api<T = Record<string, unknown>>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  const r = await fetch(`/api/${path}`, {
+  const r = await rateLimitedFetch(`/api/${path}`, {
     method,
     headers: body ? { 'content-type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
@@ -74,7 +75,7 @@ export async function sendFile(
   }
   async function status() {
     await refresh();
-    const r = await fetch(access.statusUrl, {
+    const r = await transferRequest('status', {
       method: 'POST',
       headers: { Authorization: `Bearer ${access.statusToken}` },
       signal,
@@ -83,6 +84,24 @@ export async function sendFile(
     if (r.status === 410) throw Error('Session expired. Cancel this upload and start it again.');
     return acknowledgedOffset(r, file.size);
   }
+  function transferRequest(kind: 'status' | 'upload', init: RequestInit) {
+    return rateLimitedFetch(
+      kind === 'status' ? access.statusUrl : access.uploadUrl,
+      init,
+      async (_url, options) => {
+        await refresh();
+        const headers = new Headers(options?.headers);
+        headers.set(
+          'Authorization',
+          `Bearer ${kind === 'status' ? access.statusToken : access.token}`,
+        );
+        return fetch(kind === 'status' ? access.statusUrl : access.uploadUrl, {
+          ...options,
+          headers,
+        });
+      },
+    );
+  }
   offset = await status();
   let retries = 0;
   while (offset < file.size) {
@@ -90,7 +109,7 @@ export async function sendFile(
     await refresh();
     const end = Math.min(offset + 32 * 1024 ** 2, file.size);
     try {
-      const r = await fetch(access.uploadUrl, {
+      const r = await transferRequest('upload', {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${access.token}`,

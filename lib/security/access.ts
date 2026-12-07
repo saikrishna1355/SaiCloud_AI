@@ -2,7 +2,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/options';
 import { collections } from '@/lib/database/db';
 import type { Role } from '@/models/types';
-import { HttpError } from './errors';
+import { HttpError, RateLimitError } from './errors';
 export { HttpError } from './errors';
 export { member } from './membership';
 export async function currentUser() {
@@ -37,7 +37,11 @@ export async function limit(userId: string, action: string, max = 60) {
       { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(Date.now() + 120000) } },
       { upsert: true, returnDocument: 'after' },
     );
-  if ((result?.count || 0) > max) throw new HttpError(429, 'Too many requests');
+  if ((result?.count || 0) > max)
+    throw new RateLimitError(
+      Math.max(1, Math.ceil(((bucket + 1) * 60000 - Date.now()) / 1000)),
+      action,
+    );
 }
 export async function audit(userId: string, action: string, tripId?: string) {
   await (
