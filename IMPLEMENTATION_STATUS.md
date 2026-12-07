@@ -168,3 +168,10 @@ Acceptance criteria 1–12 and real-device AI accuracy require the production sm
 - Confirmed grouping incremented counts without updating its first-photo reference. Accepted matches now update a running mean of normalized embeddings, tracked independently of historical photo counts. Matching uses the current mean within the same job as well as future jobs.
 - Manual group merges combine learned references; split/remove corrections reset the affected reference sample tracking. Existing separate groups are not automatically merged, and the configured threshold is unchanged.
 - Validation: 56 tests including synthetic gradual-angle variation, normalization, legacy references and merge weighting; TypeScript, lint and production build. These regression vectors do not establish real-world recognition accuracy.
+
+## Visible duplicate-group merging
+
+- People now offers per-card selection and Merge selected for editors. The first selected group keeps its name, all selected face associations move together, and duplicate cards disappear immediately after success.
+- Added an atomic multi-group merge with trip isolation, reference combining and actual face recounts. Missing/cross-trip groups abort the whole operation. The older album correction flow now navigates to the surviving album after merge.
+- Existing production identities are not inferred or merged from screenshots. Publishing still requires working GitHub authentication.
+- Validation: 57 tests including atomic merge rollback, source deduplication, photo association preservation and cross-trip rejection; TypeScript, lint and production build.

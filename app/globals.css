@@ -1849,6 +1849,25 @@ progress::-moz-progress-bar {
 .active-invites small {
   color: var(--muted);
 }
+.people-merge-toolbar {
+  margin: 20px 0;
+}
+.people-merge-toolbar p {
+  margin-bottom: 12px;
+  color: var(--muted);
+}
+.person-select {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 14px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.people-grid article.person-selected {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
 .selfie-dialog {
   margin: auto;
   width: min(560px, calc(100vw - 32px));

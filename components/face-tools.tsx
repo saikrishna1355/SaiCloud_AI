@@ -89,6 +89,7 @@ export function FaceCorrections({
   personId: string;
   notify: (s: string) => void;
 }) {
+  const router = useRouter();
   const [faces, setFaces] = useState<{ _id: string; mediaId: string; score: number }[]>([]),
     [people, setPeople] = useState<{ _id: string; name: string }[]>([]),
     [selected, setSelected] = useState<Set<string>>(new Set()),
@@ -111,9 +112,11 @@ export function FaceCorrections({
         targetId: target || undefined,
         faceIds: [...selected],
       });
-      notify('Grouping corrected. Reopen the people album to see updated photos.');
+      notify('Grouping corrected.');
       setOpen(false);
       setSelected(new Set());
+      window.dispatchEvent(new Event('saicloud:people-updated'));
+      if (action === 'merge' && target) router.replace(`/trips/${tripId}/people/${target}`);
     } catch (e) {
       notify((e as Error).message);
     }

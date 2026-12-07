@@ -801,19 +801,58 @@ function Members({ tripId, notify }: { tripId: string; notify: (s: string) => vo
   );
 }
 function People({ tripId, notify }: { tripId: string; notify: (s: string) => void }) {
+  const [selected, setSelected] = useState<string[]>([]),
+    [merging, setMerging] = useState(false),
+    [canEdit, setCanEdit] = useState(false);
   const [people, setPeople] = useState<
     { _id: string; name: string; count: number; avatar: PersonAvatarData | null }[]
   >([]);
   useEffect(() => {
     const load = () => {
-      void api<{ people: typeof people }>(`trips/${tripId}/people`)
-        .then((r) => setPeople(r.people))
+      void api<{ people: typeof people; canEdit: boolean }>(`trips/${tripId}/people`)
+        .then((r) => {
+          setPeople(r.people);
+          setCanEdit(r.canEdit);
+          setSelected((old) => old.filter((id) => r.people.some((person) => person._id === id)));
+        })
         .catch((e) => notify(e.message));
     };
     load();
     window.addEventListener('saicloud:people-updated', load);
     return () => window.removeEventListener('saicloud:people-updated', load);
   }, [tripId, notify]);
+  async function mergeSelected() {
+    if (selected.length < 2 || merging) return;
+    if (
+      !confirm(
+        `Merge these ${selected.length} groups as the same person? The first selected group's name will be kept.`,
+      )
+    )
+      return;
+    setMerging(true);
+    try {
+      const result = await api<{ targetId: string; count: number }>(
+        `trips/${tripId}/people/merge`,
+        'POST',
+        {
+          targetId: selected[0],
+          sourceIds: selected.slice(1),
+        },
+      );
+      setPeople((old) =>
+        old
+          .filter((p) => !selected.includes(p._id) || p._id === result.targetId)
+          .map((p) => (p._id === result.targetId ? { ...p, count: result.count } : p)),
+      );
+      setSelected([]);
+      window.dispatchEvent(new Event('saicloud:people-updated'));
+      notify('Selected groups merged. Their photos are together now.');
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setMerging(false);
+    }
+  }
   return (
     <>
       <div className="notice">
@@ -824,9 +863,40 @@ function People({ tripId, notify }: { tripId: string; notify: (s: string) => voi
         </span>
         <Link href="/admin/ai">Processing status</Link>
       </div>
+      {canEdit && people.length > 1 && (
+        <div className="people-merge-toolbar">
+          <p>Select groups showing the same person. The first selected group keeps its name.</p>
+          <div className="toolbar-actions">
+            <Button disabled={selected.length < 2 || merging} onClick={() => void mergeSelected()}>
+              {merging ? 'Merging…' : `Merge selected (${selected.length})`}
+            </Button>
+            {selected.length > 0 && (
+              <Button variant="ghost" disabled={merging} onClick={() => setSelected([])}>
+                Clear selection
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <div className="people-grid">
         {people.map((p) => (
-          <article key={p._id}>
+          <article key={p._id} className={selected.includes(p._id) ? 'person-selected' : undefined}>
+            {canEdit && (
+              <label className="person-select">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(p._id)}
+                  disabled={merging}
+                  aria-label={`Select ${p.name}, ${p.count} face matches for merging`}
+                  onChange={(event) =>
+                    setSelected((old) =>
+                      event.target.checked ? [...old, p._id] : old.filter((id) => id !== p._id),
+                    )
+                  }
+                />
+                {selected[0] === p._id ? 'Keep this group' : 'Select to merge'}
+              </label>
+            )}
             <Link href={`/trips/${tripId}/people/${p._id}`}>
               <PersonAvatar avatar={p.avatar} name={p.name} />
               <h3>{p.name}</h3>

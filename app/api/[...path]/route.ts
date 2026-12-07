@@ -36,6 +36,7 @@ import { INVITE_COOKIE, invitationFromToken, acceptInvitation } from '@/services
 import { peopleWithAvatars } from '@/services/people';
 import { previewSigner } from '@/lib/security/preview';
 import { RateLimitError } from '@/lib/security/errors';
+import { mergePeople } from '@/services/merge-people';
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
@@ -528,10 +529,20 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
         await audit(user._id, `people.${b.action}`, tripId);
         return json({ ok: true });
       }
+      if (path[2] === 'people' && path[3] === 'merge' && method === 'POST') {
+        await member(user._id, tripId, [...writeRoles]);
+        const input = z
+          .object({ targetId: uuid, sourceIds: z.array(uuid).min(1).max(99) })
+          .parse(await body(req));
+        const result = await mergePeople(tripId, input.targetId, input.sourceIds);
+        await audit(user._id, 'people.merge', tripId);
+        return json(result);
+      }
       if (path[2] === 'people' && method === 'GET') {
         const sign = previewSigner(user._id);
         const people = await peopleWithAvatars(tripId);
         return json({
+          canEdit: ['Owner', 'Admin', 'Contributor'].includes(m.role),
           people: await Promise.all(
             people.map(async (person) => ({
               ...person,
